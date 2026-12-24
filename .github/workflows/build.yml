@@ -14,9 +14,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh api "repos/${{ github.repository }}/zipball/${{ github.sha }}" > src.zip
-          Expand-Archive src.zip -DestinationPath src
-          $d = Get-ChildItem src | Select-Object -First 1
+          gh api "repos/${{ github.repository }}/zipball/${{ github.sha }}" > _src.zip
+          Expand-Archive _src.zip -DestinationPath _dl
+          $d = Get-ChildItem _dl | Select-Object -First 1
           Get-ChildItem $d.FullName -Force | Move-Item -Destination . -Force
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo build --release
