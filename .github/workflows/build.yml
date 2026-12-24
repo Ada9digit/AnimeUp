@@ -5,8 +5,19 @@ on:
 jobs:
   build:
     runs-on: windows-latest
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
+      # actions/checkout cannot fetch this repo (SHA-256 object format), so download the source archive instead.
+      - name: Download source
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/${{ github.repository }}/zipball/${{ github.sha }}" > src.zip
+          Expand-Archive src.zip -DestinationPath src
+          $d = Get-ChildItem src | Select-Object -First 1
+          Get-ChildItem $d.FullName -Force | Move-Item -Destination . -Force
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo build --release
       - uses: actions/upload-artifact@v4
