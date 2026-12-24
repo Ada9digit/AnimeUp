@@ -6,7 +6,7 @@ jobs:
   build:
     runs-on: windows-latest
     permissions:
-      contents: read
+      contents: write
     steps:
       # actions/checkout cannot fetch this repo (SHA-256 object format), so download the source archive instead.
       - name: Download source
@@ -24,3 +24,14 @@ jobs:
         with:
           name: animeup-windows
           path: target/release/animeup.exe
+      - name: Save exe into repo (dist/animeup.exe)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $b64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes("target/release/animeup.exe"))
+          $body = @{ message = "Build exe for ${{ github.sha }}"; content = $b64; branch = "main" }
+          $old = gh api "repos/${{ github.repository }}/contents/dist/animeup.exe?ref=main" -q .sha 2>$null
+          if ($old) { $body.sha = $old }
+          $body | ConvertTo-Json | Set-Content body.json -Encoding utf8
+          gh api -X PUT "repos/${{ github.repository }}/contents/dist/animeup.exe" --input body.json
