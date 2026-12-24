@@ -374,7 +374,10 @@ pub fn find_ncnn() -> Option<PathBuf> {
 }
 
 fn command(p: &Path) -> Command {
-    let c = Command::new(p);
+    // After FreeConsole() the GUI has no valid std handles; children that inherit them fail with
+    // "The handle is invalid" (os error 6). stdin defaults to null; spawn sites below set stdout/stderr explicitly.
+    let mut c = Command::new(p);
+    c.stdin(Stdio::null()); // stdout/stderr stay unset so .output() can still capture them
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -648,7 +651,7 @@ fn pipeline(o: &Opts, p: &Arc<Progress>, ffmpeg: &Path, ncnn: &Path, models: &Pa
     enc_args.extend(o.enc.args(cores.saturating_sub(1).max(2)));
     enc_args.extend(["-pix_fmt".into(), "yuv420p".into()]);
     enc_args.push(vonly.to_string_lossy().to_string());
-    let mut enc = command(ffmpeg).args(&enc_args).stdin(Stdio::piped()).stderr(Stdio::from(enc_log)).spawn().map_err(|e| format!("cannot start ffmpeg encoder: {e}"))?;
+    let mut enc = command(ffmpeg).args(&enc_args).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::from(enc_log)).spawn().map_err(|e| format!("cannot start ffmpeg encoder: {e}"))?;
     let enc_in = enc.stdin.take().unwrap();
     let enc_kid: Kid = Arc::new(Mutex::new(Some(enc)));
 
