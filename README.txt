@@ -4,6 +4,8 @@ No Python needed.
 BUILDING animeup.exe YOURSELF (no Rust installed yet)
    Double-click install-and-build.cmd. It installs Visual Studio Build Tools (C++) and Rust once, then builds animeup.exe.
 
+FIRST TIME: double-click setup.cmd (gets the upscaler + FFmpeg). Details are in README.md.
+
 START (window)
  1. Double-click get_ffmpeg.cmd once (downloads ffmpeg.exe next to animeup.exe). Skip it if ffmpeg is on your PATH.
  2. Double-click animeup.exe. A normal window opens (no browser). Drop videos or folders onto it, or use Add videos / Add folder.

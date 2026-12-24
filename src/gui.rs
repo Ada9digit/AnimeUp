@@ -243,7 +243,7 @@ impl eframe::App for App {
                 });
             }
             if checked && !ncnn_ok {
-                ui.colored_label(egui::Color32::from_rgb(220, 90, 60), "ncnn\\realesrgan-ncnn-vulkan.exe is missing next to animeup.exe.");
+                ui.colored_label(egui::Color32::from_rgb(220, 90, 60), "realesrgan-ncnn-vulkan.exe is missing (ncnn folder or next to animeup.exe). Double-click setup.cmd.");
             }
 
             ui.heading("Queue");

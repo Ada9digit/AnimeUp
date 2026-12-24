@@ -368,8 +368,9 @@ pub fn find_ncnn() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("ANIMEUP_NCNN") {
         return Some(PathBuf::from(p));
     }
-    let c = exe_dir().join("ncnn").join(exe_name("realesrgan-ncnn-vulkan"));
-    c.is_file().then_some(c)
+    // Either <exe dir>/ncnn/ (our layout) or right next to animeup.exe (the upstream zip unpacked as is).
+    let n = exe_name("realesrgan-ncnn-vulkan");
+    [exe_dir().join("ncnn").join(&n), exe_dir().join(&n)].into_iter().find(|c| c.is_file())
 }
 
 fn command(p: &Path) -> Command {
@@ -564,7 +565,7 @@ pub fn run(o: &Opts, p: &Arc<Progress>) {
 
 fn run_inner(o: &Opts, p: &Arc<Progress>) -> Result<(), String> {
     let ffmpeg = find_ffmpeg().ok_or("ffmpeg not found. Run get_ffmpeg.cmd, or put ffmpeg.exe next to animeup.exe.")?;
-    let ncnn = find_ncnn().ok_or("ncnn\\realesrgan-ncnn-vulkan.exe not found next to animeup.exe.")?;
+    let ncnn = find_ncnn().ok_or("realesrgan-ncnn-vulkan.exe not found (in the ncnn folder or next to animeup.exe). Run setup.cmd.")?;
     let models = ncnn.parent().unwrap().join("models");
     let name = o.model.file_name(o.scale);
     for ext in [".param", ".bin"] {
