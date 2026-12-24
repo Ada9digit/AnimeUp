@@ -361,8 +361,14 @@ pub fn start_scan() {
     });
 }
 
+/// True when this ffmpeg build can encode H.264 with libx264 (some builds, e.g. LGPL ones, lack it).
+pub fn has_x264(p: &Path) -> bool {
+    command(p).args(["-hide_banner", "-encoders"]).output().map(|o| String::from_utf8_lossy(&o.stdout).contains("libx264")).unwrap_or(false)
+}
+/// First working ffmpeg that has libx264; if none has it, the first working one (hardware encoders may still work).
 pub fn find_ffmpeg() -> Option<PathBuf> {
-    ffmpeg_candidates().into_iter().find(|p| ffmpeg_works(p))
+    let works: Vec<PathBuf> = ffmpeg_candidates().into_iter().filter(|p| ffmpeg_works(p)).collect();
+    works.iter().find(|p| has_x264(p)).or(works.first()).cloned()
 }
 pub fn find_ncnn() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("ANIMEUP_NCNN") {
@@ -568,6 +574,9 @@ pub fn run(o: &Opts, p: &Arc<Progress>) {
 
 fn run_inner(o: &Opts, p: &Arc<Progress>) -> Result<(), String> {
     let ffmpeg = find_ffmpeg().ok_or("ffmpeg not found. Run get_ffmpeg.cmd, or put ffmpeg.exe next to animeup.exe.")?;
+    if o.enc == Enc::X264 && !has_x264(&ffmpeg) {
+        return Err(format!("This ffmpeg has no libx264 encoder: {}\nRun get_ffmpeg.cmd (downloads a full build next to animeup.exe), or pick a hardware encoder (nvenc/qsv/amf).", ffmpeg.display()));
+    }
     let ncnn = find_ncnn().ok_or("realesrgan-ncnn-vulkan.exe not found (in the ncnn folder or next to animeup.exe). Run setup.cmd.")?;
     let models = ncnn.parent().unwrap().join("models");
     let name = o.model.file_name(o.scale);
