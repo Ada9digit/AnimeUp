@@ -44,6 +44,7 @@ pub enum Enc {
     Nvenc,
     Qsv,
     Amf,
+    VideoToolbox,
 }
 impl Enc {
     pub fn parse(s: &str) -> Enc {
@@ -51,6 +52,7 @@ impl Enc {
             "nvenc" => Enc::Nvenc,
             "qsv" => Enc::Qsv,
             "amf" => Enc::Amf,
+            "videotoolbox" | "vt" => Enc::VideoToolbox,
             _ => Enc::X264,
         }
     }
@@ -59,6 +61,7 @@ impl Enc {
             Enc::X264 => vec!["-c:v", "libx264", "-preset", "fast", "-tune", "animation", "-crf", "17"],
             Enc::Nvenc => vec!["-c:v", "h264_nvenc", "-rc", "vbr", "-cq", "19", "-b:v", "0"],
             Enc::Qsv => vec!["-c:v", "h264_qsv", "-global_quality", "19"],
+            Enc::VideoToolbox => vec!["-c:v", "h264_videotoolbox", "-q:v", "70"],
             Enc::Amf => vec!["-c:v", "h264_amf", "-quality", "quality", "-rc", "cqp", "-qp_i", "19", "-qp_p", "19"],
         };
         let mut o: Vec<String> = v.into_iter().map(String::from).collect();
@@ -240,6 +243,12 @@ pub fn ffmpeg_candidates() -> Vec<PathBuf> {
             c.push(Path::new(r).join(&exe));
         }
     }
+    if !cfg!(windows) {
+        // GUI apps on macOS do not inherit the shell PATH, so look in the usual package-manager folders.
+        for dir in ["/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin", "/usr/bin", "/snap/bin", "/home/linuxbrew/.linuxbrew/bin"] {
+            c.push(Path::new(dir).join(&exe));
+        }
+    }
     // the Python version of this tool kept ffmpeg inside imageio_ffmpeg
     for root in [Some(d.clone()), d.parent().map(|p| p.to_path_buf())].into_iter().flatten() {
         let bins = root.join(".venv").join("Lib").join("site-packages").join("imageio_ffmpeg").join("binaries");
@@ -376,7 +385,17 @@ pub fn find_ncnn() -> Option<PathBuf> {
     }
     // Either <exe dir>/ncnn/ (our layout) or right next to animeup.exe (the upstream zip unpacked as is).
     let n = exe_name("realesrgan-ncnn-vulkan");
-    [exe_dir().join("ncnn").join(&n), exe_dir().join(&n)].into_iter().find(|c| c.is_file())
+    let mut cands = vec![exe_dir().join("ncnn").join(&n), exe_dir().join(&n)];
+    if !cfg!(windows) {
+        // installed system-wide (package, Homebrew) or found through PATH
+        for dir in ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/opt/local/bin"] {
+            cands.push(Path::new(dir).join(&n));
+        }
+        if let Some(path) = std::env::var_os("PATH") {
+            cands.extend(std::env::split_paths(&path).map(|d| d.join(&n)));
+        }
+    }
+    cands.into_iter().find(|c| c.is_file())
 }
 
 fn command(p: &Path) -> Command {
@@ -398,7 +417,7 @@ fn command(p: &Path) -> Command {
 /// Hardware H.264 encoders present in this ffmpeg build (presence in the build does not prove the GPU supports it).
 pub fn encoders(ffmpeg: &Path) -> Vec<&'static str> {
     let out = command(ffmpeg).args(["-hide_banner", "-encoders"]).output().map(|o| String::from_utf8_lossy(&o.stdout).to_string()).unwrap_or_default();
-    ["h264_nvenc", "h264_qsv", "h264_amf"].into_iter().filter(|e| out.contains(e)).collect()
+    ["h264_nvenc", "h264_qsv", "h264_amf", "h264_videotoolbox"].into_iter().filter(|e| out.contains(e)).collect()
 }
 
 // ---------- probe ----------
@@ -575,9 +594,9 @@ pub fn run(o: &Opts, p: &Arc<Progress>) {
 fn run_inner(o: &Opts, p: &Arc<Progress>) -> Result<(), String> {
     let ffmpeg = find_ffmpeg().ok_or("ffmpeg not found. Run get_ffmpeg.cmd, or put ffmpeg.exe next to animeup.exe.")?;
     if o.enc == Enc::X264 && !has_x264(&ffmpeg) {
-        return Err(format!("This ffmpeg has no libx264 encoder: {}\nRun get_ffmpeg.cmd (downloads a full build next to animeup.exe), or pick a hardware encoder (nvenc/qsv/amf).", ffmpeg.display()));
+        return Err(format!("This ffmpeg has no libx264 encoder: {}\nWindows: run get_ffmpeg.cmd. macOS: brew install ffmpeg. Linux: install the ffmpeg package (a full build). Or pick a hardware encoder.", ffmpeg.display()));
     }
-    let ncnn = find_ncnn().ok_or("realesrgan-ncnn-vulkan.exe not found (in the ncnn folder or next to animeup.exe). Run setup.cmd.")?;
+    let ncnn = find_ncnn().ok_or("realesrgan-ncnn-vulkan not found (in the ncnn folder or next to animeup). Windows: run setup.cmd. Linux/macOS: run ./setup.sh.")?;
     let models = ncnn.parent().unwrap().join("models");
     let name = o.model.file_name(o.scale);
     for ext in [".param", ".bin"] {

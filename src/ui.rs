@@ -260,7 +260,11 @@ fn handle(mut s: TcpStream, port: u16, token: String) {
             {
                 let _ = std::process::Command::new("explorer.exe").arg(format!("/select,{d}")).spawn();
             }
-            #[cfg(not(windows))]
+            #[cfg(target_os = "macos")]
+            {
+                let _ = std::process::Command::new("open").arg("-R").arg(&d).spawn();
+            }
+            #[cfg(all(not(windows), not(target_os = "macos")))]
             {
                 let _ = std::process::Command::new("xdg-open").arg(Path::new(&d).parent().unwrap_or(Path::new("."))).spawn();
             }
@@ -293,7 +297,11 @@ pub fn run() {
         {
             let _ = std::process::Command::new("cmd").args(["/C", "start", "", &url]).spawn();
         }
-        #[cfg(not(windows))]
+        #[cfg(target_os = "macos")]
+        {
+            let _ = std::process::Command::new("open").arg(&url).spawn();
+        }
+        #[cfg(all(not(windows), not(target_os = "macos")))]
         {
             let _ = std::process::Command::new("xdg-open").arg(&url).spawn();
         }

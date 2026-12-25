@@ -146,20 +146,10 @@ impl App {
 }
 
 fn pick_files() -> Vec<PathBuf> {
-    #[cfg(windows)]
-    {
-        return rfd::FileDialog::new().add_filter("Video", VIDEO_EXTS).pick_files().unwrap_or_default();
-    }
-    #[allow(unreachable_code)]
-    Vec::new()
+    rfd::FileDialog::new().add_filter("Video", VIDEO_EXTS).pick_files().unwrap_or_default()
 }
 fn pick_folder() -> Option<PathBuf> {
-    #[cfg(windows)]
-    {
-        return rfd::FileDialog::new().pick_folder();
-    }
-    #[allow(unreachable_code)]
-    None
+    rfd::FileDialog::new().pick_folder()
 }
 
 fn open_folder(p: &Path) {
@@ -167,7 +157,11 @@ fn open_folder(p: &Path) {
     {
         let _ = std::process::Command::new("explorer").arg(p).spawn();
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        let _ = std::process::Command::new("open").arg(p).spawn();
+    }
+    #[cfg(all(not(windows), not(target_os = "macos")))]
     {
         let _ = std::process::Command::new("xdg-open").arg(p).spawn();
     }
@@ -327,7 +321,7 @@ impl eframe::App for App {
                     ui.label("Encoder");
                     ui.horizontal(|ui| {
                         ui.radio_value(&mut self.enc, Enc::X264, "x264 (CPU)");
-                        for (name, key, e) in [("nvenc", "h264_nvenc", Enc::Nvenc), ("qsv", "h264_qsv", Enc::Qsv), ("amf", "h264_amf", Enc::Amf)] {
+                        for (name, key, e) in [("nvenc", "h264_nvenc", Enc::Nvenc), ("qsv", "h264_qsv", Enc::Qsv), ("amf", "h264_amf", Enc::Amf), ("videotoolbox", "h264_videotoolbox", Enc::VideoToolbox)] {
                             if encs.contains(&key) {
                                 ui.radio_value(&mut self.enc, e, name);
                             }

@@ -19,7 +19,7 @@ animeup - local anime video upscaler (Real-ESRGAN ncnn-Vulkan + FFmpeg)
   -j <load:proc:save>      default 2:2:2
   -g <gpu id|auto>         default auto
   -t <tile>                default 0 (auto)
-  -e, --encoder <x264|nvenc|qsv|amf>   default x264
+  -e, --encoder <x264|nvenc|qsv|amf|videotoolbox>   default x264
       --chunk <frames>     frames per GPU batch (default: from resolution)
 ";
 

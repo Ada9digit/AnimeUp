@@ -1,6 +1,6 @@
 # AnimeUp
 
-AnimeUp: anime video upscaler for Windows (360p → 1080p). Rust GUI and batch front end for Real-ESRGAN-ncnn-vulkan and ffmpeg.
+AnimeUp: anime video upscaler for Windows, Linux and macOS (360p → 1080p). Rust GUI and batch front end for Real-ESRGAN-ncnn-vulkan and ffmpeg.
 
 ## Install (Windows, Command Prompt)
 
@@ -11,6 +11,19 @@ mkdir %USERPROFILE%\AnimeUp & cd /d %USERPROFILE%\AnimeUp & curl.exe -L -O https
 ```
 
 Then double-click `animeup.exe` in `%USERPROFILE%\AnimeUp`. Needs Windows 10/11 and a GPU with Vulkan. Already have the Real-ESRGAN ncnn files? Put `animeup.exe` in that same folder; setup is not needed for the upscaler.
+
+### Linux / macOS
+
+```
+mkdir -p ~/AnimeUp && cd ~/AnimeUp
+B=https://raw.githubusercontent.com/Ada9digit/animeup/main
+curl -L -O $B/dist/animeup-linux-x86_64 -O $B/setup.sh   # macOS (Apple Silicon): animeup-macos-arm64
+chmod +x animeup-* setup.sh && ./setup.sh && ./animeup-*
+```
+
+`setup.sh` downloads the upscaler; install ffmpeg yourself (`brew install ffmpeg` or `sudo apt install ffmpeg`). On Linux the upscaler needs Vulkan drivers. macOS may ask you to allow the downloaded app in System Settings > Privacy & Security.
+
+Status: built on all three systems by CI. Only the Windows version has been run by a person so far; Linux and macOS are untested on real machines.
 
 ## Build yourself
 

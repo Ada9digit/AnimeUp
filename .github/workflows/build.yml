@@ -1,37 +1,61 @@
-name: build-windows
+name: build
 on:
   push:
+    branches: [main]
+    paths-ignore: ["dist/**", "**.md", "**.txt"]
   workflow_dispatch:
 jobs:
   build:
-    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            bin: target/release/animeup.exe
+            dist: animeup.exe
+          - os: ubuntu-latest
+            bin: target/release/animeup
+            dist: animeup-linux-x86_64
+          - os: macos-latest
+            bin: target/release/animeup
+            dist: animeup-macos-arm64
+    runs-on: ${{ matrix.os }}
     permissions:
       contents: write
+    defaults:
+      run:
+        shell: bash
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
-      # actions/checkout cannot fetch this repo (SHA-256 object format), so download the source archive instead.
-      - name: Download source
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Get source (actions/checkout cannot fetch this SHA-256 repo)
         run: |
-          gh api "repos/${{ github.repository }}/zipball/${{ github.sha }}" > _src.zip
-          Expand-Archive _src.zip -DestinationPath _dl
-          $d = Get-ChildItem _dl | Select-Object -First 1
-          Get-ChildItem $d.FullName -Force | Move-Item -Destination . -Force
+          PY=$(command -v python3 || command -v python)
+          "$PY" - <<'PYEOF'
+          """Download the repo source as a zip through the API and unpack it into the current folder.
+          (actions/checkout cannot fetch this SHA-256 repo.)"""
+          import os, subprocess, zipfile, shutil, sys
+          repo, sha = os.environ["GITHUB_REPOSITORY"], os.environ["GITHUB_SHA"]
+          data = subprocess.run(["gh", "api", f"repos/{repo}/zipball/{sha}"], check=True, capture_output=True).stdout
+          open("_src.zip", "wb").write(data)
+          with zipfile.ZipFile("_src.zip") as z:
+              z.extractall("_dl")
+          top = os.path.join("_dl", os.listdir("_dl")[0])
+          for n in os.listdir(top):
+              shutil.move(os.path.join(top, n), n)
+          shutil.rmtree("_dl"); os.remove("_src.zip")
+          PYEOF
       - uses: dtolnay/rust-toolchain@stable
+      - name: Linux build libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev libxrandr-dev libxi-dev libgl1-mesa-dev
+      - run: cargo test --release
       - run: cargo build --release
       - uses: actions/upload-artifact@v4
         with:
-          name: animeup-windows
-          path: target/release/animeup.exe
-      - name: Save exe into repo (dist/animeup.exe)
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
+          name: animeup-${{ matrix.os }}
+          path: ${{ matrix.bin }}
+      - name: Save binary into repo (dist/)
+        if: github.ref == 'refs/heads/main'
         run: |
-          $b64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes("target/release/animeup.exe"))
-          $body = @{ message = "Build exe for ${{ github.sha }}"; content = $b64; branch = "main" }
-          $old = gh api "repos/${{ github.repository }}/contents/dist/animeup.exe?ref=main" -q .sha 2>$null
-          if ($old) { $body.sha = $old }
-          $body | ConvertTo-Json | Set-Content body.json -Encoding utf8
-          gh api -X PUT "repos/${{ github.repository }}/contents/dist/animeup.exe" --input body.json
+          "$(command -v python3 || command -v python)" .github/scripts/save_binary.py "${{ matrix.bin }}" "${{ matrix.dist }}"
