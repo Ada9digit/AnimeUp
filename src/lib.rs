@@ -1147,3 +1147,12 @@ mod batch_tests {
         let _ = fs::remove_dir_all(&d);
     }
 }
+
+/// Version text: crate version plus the commit CI built it from, when known.
+pub fn version_text() -> String {
+    match option_env!("GITHUB_SHA") {
+        Some(sha) if sha.len() >= 7 => format!("{} ({})", env!("CARGO_PKG_VERSION"), &sha[..7]),
+        _ => env!("CARGO_PKG_VERSION").to_string(),
+    }
+}
+pub const REPO_URL: &str = "https://github.com/Ada9digit/animeup";

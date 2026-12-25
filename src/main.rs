@@ -8,6 +8,7 @@ const HELP: &str = "\
 animeup - local anime video upscaler (Real-ESRGAN ncnn-Vulkan + FFmpeg)
 
   animeup                       open the window (queue, drag and drop)
+  animeup --version             show the version and where to get updates
   animeup --web                 open the page in your browser instead (local only)
   animeup --batch INPUT... [-o OUTDIR] [-r] [options]
                                 upscale many videos in turn (INPUT = files and/or folders,
@@ -31,6 +32,10 @@ fn main() {
     }
     if args[0] == "--web" || args[0] == "--ui" {
         ui::run();
+        return;
+    }
+    if args[0] == "--version" || args[0] == "-V" {
+        println!("animeup {}\nUpdates: {}", version_text(), REPO_URL);
         return;
     }
     if args[0] == "-h" || args[0] == "--help" {

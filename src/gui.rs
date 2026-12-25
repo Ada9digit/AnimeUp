@@ -152,6 +152,16 @@ fn pick_folder() -> Option<PathBuf> {
     rfd::FileDialog::new().pick_folder()
 }
 
+/// Open a web address in the default browser (the page is only opened, nothing is downloaded).
+fn open_url(url: &str) {
+    #[cfg(windows)]
+    let _ = std::process::Command::new("rundll32").args(["url.dll,FileProtocolHandler", url]).spawn();
+    #[cfg(target_os = "macos")]
+    let _ = std::process::Command::new("open").arg(url).spawn();
+    #[cfg(all(not(windows), not(target_os = "macos")))]
+    let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+}
+
 fn open_folder(p: &Path) {
     #[cfg(windows)]
     {
@@ -375,6 +385,12 @@ impl eframe::App for App {
                         open_folder(&d);
                     }
                 }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.small_button("Check for updates").on_hover_text(REPO_URL).clicked() {
+                        open_url(REPO_URL);
+                    }
+                    ui.weak(format!("AnimeUp {}", version_text()));
+                });
             });
         });
     }

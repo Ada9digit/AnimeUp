@@ -25,6 +25,12 @@ chmod +x animeup-* setup.sh && ./setup.sh && ./animeup-*
 
 Status: built on all three systems by CI. Only the Windows version has been run by a person so far; Linux and macOS are untested on real machines.
 
+## Check version and update
+
+- **Version:** the window shows `AnimeUp <version> (<build>)` at the bottom right; `animeup --version` prints the same. The build is the first 7 characters of the commit CI built it from.
+- **Check for updates:** the button next to the version opens this repository. AnimeUp does not check the internet by itself. Compare your build with the newest commit that touched `dist/`.
+- **Update:** run the install command again (Windows: the Command Prompt line; Linux/macOS: the `curl` lines) or replace `animeup.exe` by hand. The upscaler (`ncnn`), ffmpeg and your settings (`animeup.cfg`) stay.
+
 ## Build yourself
 
 - Build: push to GitHub, then download the `animeup-windows` artifact from the Actions tab (or run `install-and-build.cmd` on Windows).
