@@ -163,6 +163,10 @@ pub fn run_queue(input: str, base: Job) -> u8 needs { std.sys.Env, std.sys.Fs, s
         return 1u8 }
     let taken: Vec<str> = []
     let errs = std.bytes.Bytes.new()
+    let states: Vec<str> = []
+    for k in 0..files.len() { states.push("w") }
+    write_items(base.work.clone(), files, states)
+    for k in 0..files.len() { make_thumb(base.ffmpeg.clone(), files[k].clone(), std.path.join(base.work.clone(), "thumb_${k}.raw")) }
     let ok = loop (i: u64 = 0u64, ok: u64 = 0u64) {
         if i >= files.len() { break ok }
         let src = files[i].clone()
@@ -174,7 +178,11 @@ pub fn run_queue(input: str, base: Job) -> u8 needs { std.sys.Env, std.sys.Fs, s
         taken.push(dst.clone())
         let j = Job { src: src.clone(), dst, scale: base.scale, model: base.model.clone(), enc: base.enc.clone(), jobs: base.jobs.clone(), gpu: base.gpu.clone(), tile: base.tile,
             ffmpeg: base.ffmpeg.clone(), ncnn: base.ncnn.clone(), work: base.work.clone(), label: "File ${i + 1u64} of ${files.len()} (${file_name(src.clone())}): " }
+        states[i] = "r"
+        write_items(base.work.clone(), files, states)
         let r = run_job(j)
+        states[i] = if r == 0u8 { "d" } else { "f" }
+        write_items(base.work.clone(), files, states)
         if r != 0u8 { errs.push_str("${file_name(src)}: failed. ") }
         continue(i + 1u64, if r == 0u8 { ok + 1u64 } else { ok })
     }
@@ -265,4 +273,45 @@ pub fn ensure_tools(base: Job) -> str needs { std.sys.Env, std.sys.Fs, std.sys.P
         }
     }
     ""
+}
+
+/// One line per file in WORK/items.txt: `<state>|<path>` with state w (waiting), r (running), d (done), f (failed).
+fn write_items(work: str, files: [str], st: [str]) needs { std.sys.Fs } {
+    let b = std.bytes.Bytes.new()
+    for i in 0..files.len() { b.push_str("${st[i]}|${files[i]}\n") }
+    try { std.sys.write_text(std.path.join(work, "items.txt"), b.to_str() ?? "")? } catch { _ => () }
+}
+
+/// A 9x8 RGB preview of the video (216 bytes) in WORK/thumb_<i>.raw; the window draws it as a smooth gradient.
+fn make_thumb(ffmpeg: str, src: str, out: str) needs { std.sys.Env, std.sys.Process } {
+    let c = std.sys.command(ffmpeg)
+    for a in ["-y", "-v", "error", "-ss", "1", "-i", src.clone(), "-frames:v", "1", "-vf", "scale=9:8:flags=area", "-f", "rawvideo", "-pix_fmt", "rgb24", out.clone()] { std.sys.arg(mut c, a) }
+    if sh(c) { return }
+    let c2 = std.sys.command(ffmpeg)
+    for a in ["-y", "-v", "error", "-i", src.clone(), "-frames:v", "1", "-vf", "scale=9:8:flags=area", "-f", "rawvideo", "-pix_fmt", "rgb24", out.clone()] { std.sys.arg(mut c2, a) }
+    let _ = sh(c2)
+}
+
+/// `animeup pick file|folder OUTFILE`: open the system chooser (Explorer on Windows) and write the chosen path to OUTFILE.
+pub fn pick(kind: str, out: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    if is_windows() {
+        let o = out.replace("'", "''")
+        let body = if kind == "folder" {
+            "$$d=New-Object System.Windows.Forms.FolderBrowserDialog; $$d.Description='Choose a folder with videos'; if($$d.ShowDialog($$f) -eq 'OK'){[IO.File]::WriteAllText('${o}',$$d.SelectedPath)}"
+        } else {
+            "$$d=New-Object System.Windows.Forms.OpenFileDialog; $$d.Title='Choose a video'; $$d.Filter='Video files|*.mp4;*.mkv;*.avi;*.mov;*.webm;*.m4v;*.wmv;*.flv;*.ts;*.mpg;*.mpeg|All files|*.*'; if($$d.ShowDialog($$f) -eq 'OK'){[IO.File]::WriteAllText('${o}',$$d.FileName)}"
+        }
+        let script = "Add-Type -AssemblyName System.Windows.Forms; $$f=New-Object System.Windows.Forms.Form; $$f.TopMost=(1 -eq 1); ${body}"
+        let c = std.sys.command("powershell")
+        for a in ["-NoProfile", "-STA", "-ExecutionPolicy", "Bypass", "-Command", script] { std.sys.arg(mut c, a) }
+        let _ = sh(c)
+        return 0u8
+    }
+    let c = std.sys.command("zenity")
+    std.sys.arg(mut c, "--file-selection")
+    if kind == "folder" { std.sys.arg(mut c, "--directory") }
+    let r = try { std.sys.Process.run_status(c)? } catch { _ => return 1u8 }
+    let t = r.stdout.trim()
+    if t.len() > 0u64 { try { std.sys.write_text(out, t.clone())? } catch { _ => () } }
+    0u8
 }

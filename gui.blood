@@ -1,11 +1,12 @@
-/// AnimeUp window (Blood `ui`): type or paste a video path, pick the scale, press Start. The job runs in a
-/// separate process of this same program (`animeup run ...`) so the window never freezes; the window reads
-/// the job's progress file twice a second.
+/// AnimeUp window (Blood `ui`). Paste a path or choose a file/folder in Explorer, pick the options, press Start.
+/// The job runs in a separate process of this same program (`animeup queue ...`) so the window never freezes;
+/// the window reads the job's small status files ten times a second and draws one card per video: a smooth
+/// preview, a spinning ring while it is being upscaled, and a progress bar.
 namespace animeup
 
 @derive(Copy, Eq) pub enum Phase { Idle, Running, Done, Failed }
 
-pub enum Msg { Src(str), Scale(u64), Enc(str), Model(str), Update, Start, Tick, Quit }
+pub enum Msg { Src(str), Scale(u64), Enc(str), Model(str), Pick(str), Update, Start, Tick, Quit }
 
 pub struct State {
     src: str = ""
@@ -18,7 +19,12 @@ pub struct State {
     total: u64 = 0
     err: str = ""
     work: str = ""
-    dst: str = ""
+    tick: u64 = 0
+    picking: bool = false
+    pick_out: str = ""
+    names: Vec<str> = []
+    marks: Vec<str> = []
+    thumbs: Vec<Vec<u8>> = []
 }
 
 fn tmp_dir() -> str needs { std.sys.Env } {
@@ -36,16 +42,20 @@ fn clean_path(p: str) -> str {
 }
 
 fn pct(s: State) -> f32 {
-    if s.total == 0u64 { 0.0 } else { (s.done.to_f64() / s.total.to_f64()).to_f32() }
+    if s.total == 0u64 { 0.0 } else { std.num.clamp((s.done.to_f64() / s.total.to_f64()).to_f32(), 0.0, 1.0) }
 }
 
 fn rgb(c: u32) -> ui.Color { ui.Color.from_rgb(c, 1.0) }
+fn rgba(c: u32, a: f32) -> ui.Color { ui.Color.from_rgb(c, a) }
 
+const ACCENT: u32 = 0x6d5efcu32
 const TRACK_W: f32 = 556.0
+const THUMB_W: f32 = 176.0
+const THUMB_H: f32 = 99.0
 
 fn chip(mut v: ui.View<Msg>, key: str, label: str, on_: bool, move msg: Msg) {
     let st = if on_ {
-        v.style(ui.Style { bg: .Some(rgb(0x6d5efcu32)), hover_bg: .Some(rgb(0x7f72ffu32)), radius: 8.0, pad: ui.Insets.xy(14.0, 8.0), color: .Some(rgb(0xffffffu32)), font: ui.Font.sized(13.0, 0) })
+        v.style(ui.Style { bg: .Some(rgb(ACCENT)), hover_bg: .Some(rgb(0x7f72ffu32)), radius: 8.0, pad: ui.Insets.xy(14.0, 8.0), color: .Some(rgb(0xffffffu32)), font: ui.Font.sized(13.0, 0) })
     } else {
         v.style(ui.Style { bg: .Some(rgb(0x23232au32)), hover_bg: .Some(rgb(0x2e2e38u32)), radius: 8.0, pad: ui.Insets.xy(14.0, 8.0), color: .Some(rgb(0xc9c9d3u32)), font: ui.Font.sized(13.0, 0) })
     }
@@ -57,59 +67,172 @@ fn label(mut v: ui.View<Msg>, key: str, text: str, size: f32, c: u32) {
     v.text(key, text, st)
 }
 
+fn scale_info(n: u64) -> str {
+    if n == 2u64 { "x2 doubles width and height (720p to 1440p, 1080p to 4K). Fastest, the usual choice." }
+    else if n == 3u64 { "x3 triples the size (720p to 2160p). Noticeably slower than x2." }
+    else { "x4 quadruples the size. Slowest and biggest files; best for small sources such as 480p." }
+}
+
+fn enc_info(e: str) -> str {
+    if e == "nvenc" { "NVIDIA GPU encoder: very fast. Needs an NVIDIA card and an FFmpeg build with NVENC." }
+    else if e == "qsv" { "Intel Quick Sync encoder: fast. Needs an Intel GPU and an FFmpeg build with QSV." }
+    else if e == "amf" { "AMD GPU encoder: fast. Needs an AMD card and an FFmpeg build with AMF." }
+    else if e == "videotoolbox" { "Apple VideoToolbox encoder: fast, macOS only." }
+    else { "x264 runs on the CPU and works everywhere. Best quality for the size, but slower." }
+}
+
+fn model_info(m: str) -> str {
+    if m == "x4plus-anime" { "x4plus anime: heavier model with more fine detail. Slower, built for x4." }
+    else { "Anime video v3: fast model made for anime video. Supports x2, x3 and x4." }
+}
+
+fn short(t: str, n: u64) -> str {
+    if t.len() <= n { return t.clone() }
+    "${t[0u64..n].clone()}..."
+}
+
+fn quad(mut c: ui.canvas.Ctx, x0: f32, y0: f32, x1: f32, y1: f32, ink: ui.Color) {
+    c.tri_solid(ui.canvas.Pt.new(x0, y0), ui.canvas.Pt.new(x1, y0), ui.canvas.Pt.new(x0, y1), ink, 0u32)
+    c.tri_solid(ui.canvas.Pt.new(x1, y0), ui.canvas.Pt.new(x1, y1), ui.canvas.Pt.new(x0, y1), ink, 0u32)
+}
+
+fn vtx(raw: [u8], cx: u64, cy: u64) -> ui.Color {
+    let i = (cy * 9u64 + cx) * 3u64
+    ui.Color { r: raw[i].to_f32() / 255.0, g: raw[i + 1u64].to_f32() / 255.0, b: raw[i + 2u64].to_f32() / 255.0, a: 1.0 }
+}
+
+/// A 9x8 preview drawn as a smooth gradient (112 triangles), then the state overlay.
+fn paint_card(mut c: ui.canvas.Ctx, raw: [u8], mark: str, frac: f32, tick: u64) {
+    let w = THUMB_W
+    let h = THUMB_H
+    if raw.len() >= 216u64 {
+        for cy in 0..7u64 {
+            for cx in 0..8u64 {
+                let x0 = cx.to_f32() * w / 8.0
+                let x1 = (cx + 1u64).to_f32() * w / 8.0
+                let y0 = cy.to_f32() * h / 7.0
+                let y1 = (cy + 1u64).to_f32() * h / 7.0
+                let a = vtx(raw, cx, cy)
+                let b = vtx(raw, cx + 1u64, cy)
+                let d = vtx(raw, cx, cy + 1u64)
+                let e = vtx(raw, cx + 1u64, cy + 1u64)
+                c.tri(ui.canvas.Pt.new(x0, y0), ui.canvas.Pt.new(x1, y0), ui.canvas.Pt.new(x0, y1), a, b, d, 0u32)
+                c.tri(ui.canvas.Pt.new(x1, y0), ui.canvas.Pt.new(x1, y1), ui.canvas.Pt.new(x0, y1), b, e, d, 0u32)
+            }
+        }
+    } else {
+        quad(mut c, 0.0, 0.0, w, h, rgb(0x23232au32))
+    }
+    if mark == "w" { quad(mut c, 0.0, 0.0, w, h, rgba(0x000000u32, 0.55)) }
+    if mark == "r" { quad(mut c, 0.0, 0.0, w, h, rgba(0x000000u32, 0.40)) }
+    if mark == "f" { quad(mut c, 0.0, 0.0, w, h, rgba(0x7f1d1du32, 0.60)) }
+    let mid = ui.canvas.Pt.new(w * 0.5, h * 0.5 - 4.0)
+    if mark == "r" {
+        let ang = tick.to_f32() * 0.28
+        c.arc(mid, 17.0, 0.0, 6.2831855, ui.canvas.StrokeStyle { width: 4.0, ink: rgba(0xffffffu32, 0.22) })
+        c.arc(mid, 17.0, ang, ang + 1.9, ui.canvas.StrokeStyle { width: 4.0, ink: rgb(0xffffffu32), caps: ui.CAP_ROUND })
+    }
+    if mark == "d" {
+        c.arc(mid, 17.0, 0.0, 6.2831855, ui.canvas.StrokeStyle { width: 4.0, ink: rgb(0x34d399u32) })
+        c.line(ui.canvas.Pt.new(mid.x - 7.0, mid.y), ui.canvas.Pt.new(mid.x - 2.0, mid.y + 6.0), ui.canvas.StrokeStyle { width: 4.0, ink: rgb(0x34d399u32), caps: ui.CAP_ROUND })
+        c.line(ui.canvas.Pt.new(mid.x - 2.0, mid.y + 6.0), ui.canvas.Pt.new(mid.x + 8.0, mid.y - 6.0), ui.canvas.StrokeStyle { width: 4.0, ink: rgb(0x34d399u32), caps: ui.CAP_ROUND })
+    }
+    if mark == "f" {
+        c.line(ui.canvas.Pt.new(mid.x - 8.0, mid.y - 8.0), ui.canvas.Pt.new(mid.x + 8.0, mid.y + 8.0), ui.canvas.StrokeStyle { width: 4.0, ink: rgb(0xff8a8au32), caps: ui.CAP_ROUND })
+        c.line(ui.canvas.Pt.new(mid.x + 8.0, mid.y - 8.0), ui.canvas.Pt.new(mid.x - 8.0, mid.y + 8.0), ui.canvas.StrokeStyle { width: 4.0, ink: rgb(0xff8a8au32), caps: ui.CAP_ROUND })
+    }
+    let by = h - 6.0
+    quad(mut c, 0.0, by, w, h, rgba(0x000000u32, 0.55))
+    if mark == "r" { quad(mut c, 0.0, by, w * frac, h, rgb(ACCENT)) }
+    if mark == "d" { quad(mut c, 0.0, by, w, h, rgb(0x34d399u32)) }
+}
+
+fn card_view(mut v: ui.View<Msg>, s: State, i: u64) {
+    let mark = s.marks[i].clone()
+    let raw = if i < s.thumbs.len() { s.thumbs[i].clone() } else { [] }
+    let frac = if mark == "r" { pct(s) } else { 0.0 }
+    let tick = s.tick
+    let cardst = v.style(ui.Style { bg: .Some(rgb(0x17171du32)), radius: 12.0, border_w: 1.0, border: .Some(rgb(0x2a2a33u32)), pad: ui.Insets.all(6.0) })
+    v.col_ix(i, ui.Box { gap: 6.0, style: cardst }) { mut v =>
+        let cv = v.style(ui.Style { radius: 8.0, clip_children: true })
+        v.canvas_styled("thumb", ui.Size { w: THUMB_W, h: THUMB_H }, cv) { mut c, t => paint_card(mut c, raw, mark.clone(), frac, tick) }
+        label(mut v, "name", short(s.names[i].clone(), 24u64), 12.0, 0xe4e4e7u32)
+        let (txt, tone) = if mark == "r" { ("${(frac * 100.0).to_u64()} % - upscaling", 0xb7b0ffu32) }
+            else if mark == "d" { ("Done", 0x6ee7a8u32) }
+            else if mark == "f" { ("Failed", 0xff7a7au32) }
+            else { ("Waiting", 0x8b8b99u32) }
+        label(mut v, "state", txt, 11.0, tone)
+    }
+}
+
 pub fn draw(s: State, mut v: ui.View<Msg>) {
     let page = v.style(ui.Style { bg: .Some(rgb(0x0f0f13u32)), pad: ui.Insets.all(24.0) })
     let card = v.style(ui.Style { bg: .Some(rgb(0x17171du32)), radius: 14.0, border_w: 1.0, border: .Some(rgb(0x2a2a33u32)), pad: ui.Insets.all(16.0) })
     let fieldst = v.style(ui.Style { bg: .Some(rgb(0x0f0f13u32)), radius: 8.0, border_w: 1.0, border: .Some(rgb(0x34343fu32)), color: .Some(rgb(0xf4f4f5u32)), pad: ui.Insets.xy(12.0, 8.0), font: ui.Font.sized(14.0, 0) })
     let busy = s.phase == .Running
-    v.col("root", ui.Box { h: .Fill, gap: 16.0, style: page }) { mut v =>
+    v.col("root", ui.Box { h: .Fill, gap: 14.0, style: page }) { mut v =>
         v.col("head", ui.Box { gap: 2.0 }) { mut v =>
             label(mut v, "title", "AnimeUp", 26.0, 0xf4f4f5u32)
             label(mut v, "sub", "Upscale anime video with Real-ESRGAN, right on your GPU", 13.0, 0x8b8b99u32)
         }
         v.col("c1", ui.Box { gap: 8.0, style: card }) { mut v =>
             label(mut v, "l1", "VIDEO OR FOLDER", 11.0, 0x8b8b99u32)
-            v.field("src", "Paste a video file or folder path", s.src.clone(), ui.FieldSpec { style: fieldst, h: .Fixed(40.0) }) { move next => Msg.Src(next) }
+            v.row("pathrow", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                v.field("src", "Paste a video file or folder path", s.src.clone(), ui.FieldSpec { style: fieldst, h: .Fixed(40.0) }) { move next => Msg.Src(next) }
+                chip(mut v, "pf", "File...", false, Msg.Pick("file"))
+                chip(mut v, "pd", "Folder...", false, Msg.Pick("folder"))
+            }
+            if s.picking { label(mut v, "pk", "Choose in the window that opened (it may be behind this one)...", 12.0, 0xb7b0ffu32) }
         }
-        v.col("c2", ui.Box { gap: 12.0, style: card }) { mut v =>
+        v.col("c2", ui.Box { gap: 10.0, style: card }) { mut v =>
             v.row("scale", ui.Box { gap: 8.0, align: .Center }) { mut v =>
                 v.col("ls", ui.Box { w: .Fixed(80.0) }) { mut v => label(mut v, "t", "Scale", 13.0, 0xa1a1aau32) }
-                chip(mut v, "x2", "x2", s.scale == 2u64, move Msg.Scale(2u64))
-                chip(mut v, "x3", "x3", s.scale == 3u64, move Msg.Scale(3u64))
-                chip(mut v, "x4", "x4", s.scale == 4u64, move Msg.Scale(4u64))
+                chip(mut v, "x2", "x2", s.scale == 2u64, Msg.Scale(2u64))
+                chip(mut v, "x3", "x3", s.scale == 3u64, Msg.Scale(3u64))
+                chip(mut v, "x4", "x4", s.scale == 4u64, Msg.Scale(4u64))
             }
+            label(mut v, "i1", scale_info(s.scale), 11.0, 0x8b8b99u32)
             v.row("enc", ui.Box { gap: 8.0, align: .Center }) { mut v =>
                 v.col("le", ui.Box { w: .Fixed(80.0) }) { mut v => label(mut v, "t", "Encoder", 13.0, 0xa1a1aau32) }
-                chip(mut v, "e1", "x264", s.enc == "x264", move Msg.Enc("x264"))
-                chip(mut v, "e2", "NVIDIA", s.enc == "nvenc", move Msg.Enc("nvenc"))
-                chip(mut v, "e3", "Intel", s.enc == "qsv", move Msg.Enc("qsv"))
-                chip(mut v, "e4", "AMD", s.enc == "amf", move Msg.Enc("amf"))
-                chip(mut v, "e5", "Apple", s.enc == "videotoolbox", move Msg.Enc("videotoolbox"))
+                chip(mut v, "e1", "x264", s.enc == "x264", Msg.Enc("x264"))
+                chip(mut v, "e2", "NVIDIA", s.enc == "nvenc", Msg.Enc("nvenc"))
+                chip(mut v, "e3", "Intel", s.enc == "qsv", Msg.Enc("qsv"))
+                chip(mut v, "e4", "AMD", s.enc == "amf", Msg.Enc("amf"))
+                chip(mut v, "e5", "Apple", s.enc == "videotoolbox", Msg.Enc("videotoolbox"))
             }
+            label(mut v, "i2", enc_info(s.enc.clone()), 11.0, 0x8b8b99u32)
             v.row("model", ui.Box { gap: 8.0, align: .Center }) { mut v =>
                 v.col("lm", ui.Box { w: .Fixed(80.0) }) { mut v => label(mut v, "t", "Model", 13.0, 0xa1a1aau32) }
-                chip(mut v, "m1", "Anime video v3", s.model == "animevideov3", move Msg.Model("animevideov3"))
-                chip(mut v, "m2", "x4plus anime", s.model == "x4plus-anime", move Msg.Model("x4plus-anime"))
+                chip(mut v, "m1", "Anime video v3", s.model == "animevideov3", Msg.Model("animevideov3"))
+                chip(mut v, "m2", "x4plus anime", s.model == "x4plus-anime", Msg.Model("x4plus-anime"))
             }
+            label(mut v, "i3", model_info(s.model.clone()), 11.0, 0x8b8b99u32)
         }
         if busy {
             let track = v.style(ui.Style { bg: .Some(rgb(0x23232au32)), radius: 5.0 })
-            let fill = v.style(ui.Style { bg: .Some(rgb(0x6d5efcu32)), radius: 5.0 })
-            v.col("prog", ui.Box { gap: 10.0, style: card }) { mut v =>
-                label(mut v, "stage", s.stage.clone(), 13.0, 0xe4e4e7u32)
+            let fill = v.style(ui.Style { bg: .Some(rgb(ACCENT)), radius: 5.0 })
+            v.col("prog", ui.Box { gap: 8.0 }) { mut v =>
+                label(mut v, "stage", short(s.stage.clone(), 80u64), 13.0, 0xe4e4e7u32)
                 v.row("track", ui.Box { w: .Fixed(TRACK_W), h: .Fixed(10.0), style: track }) { mut v =>
-                    v.spacer("fill", .Fixed(TRACK_W * pct(s)), .Fixed(10.0))
+                    v.spacer_styled("fill", .Fixed(TRACK_W * pct(s)), .Fixed(10.0), fill)
                 }
-                label(mut v, "pct", "${(pct(s) * 100.0).to_u64()} %  -  ${s.done} of ${s.total} frames", 12.0, 0x8b8b99u32)
             }
         } else {
-            let go = v.style(ui.Style { bg: .Some(rgb(0x6d5efcu32)), hover_bg: .Some(rgb(0x7f72ffu32)), radius: 12.0, color: .Some(rgb(0xffffffu32)), font: ui.Font.sized(16.0, 0), text_align: .Some(ui.TextAlign.Center) })
-            v.button_box("start", "Start", .Fill, .Fixed(48.0), go, Msg.Start)
+            let go = v.style(ui.Style { bg: .Some(rgb(ACCENT)), hover_bg: .Some(rgb(0x7f72ffu32)), radius: 12.0, color: .Some(rgb(0xffffffu32)), font: ui.Font.sized(16.0, 0), text_align: .Some(ui.TextAlign.Center) })
+            v.button_box("start", "Start", .Fill, .Fixed(46.0), go, Msg.Start)
             let tone = if s.phase == .Failed { 0xff7a7au32 } else if s.phase == .Done { 0x6ee7a8u32 } else { 0x8b8b99u32 }
-            label(mut v, "stage", s.stage.clone(), 13.0, tone)
+            label(mut v, "stage", short(s.stage.clone(), 80u64), 13.0, tone)
         }
         if s.err.len() > 0u64 { label(mut v, "err", s.err.clone(), 12.0, 0xff7a7au32) }
-        v.spacer("push", .Fill, .Fill)
+        if s.names.len() > 0u64 {
+            v.scroll("queue", ui.Box { h: .Fill }) { mut v =>
+                v.grid("grid", ui.Box { gap: 12.0 }, [ui.GridTrack.Fr { n: 1.0 }, ui.GridTrack.Fr { n: 1.0 }, ui.GridTrack.Fr { n: 1.0 }]) { mut v =>
+                    for i in 0..s.names.len() { card_view(mut v, s, i) }
+                }
+            }
+        } else {
+            v.spacer("push", .Fill, .Fill)
+        }
         v.row("foot", ui.Box { gap: 8.0, justify: .SpaceBetween }) { mut v =>
             let ghost = v.style(ui.Style { bg: .Some(rgb(0x17171du32)), hover_bg: .Some(rgb(0x23232au32)), radius: 8.0, pad: ui.Insets.xy(12.0, 8.0), color: .Some(rgb(0xa1a1aau32)), font: ui.Font.sized(12.0, 0) })
             if !busy { v.button_styled("upd", "Check version and update now", ghost, Msg.Update) } else { v.spacer("sp", .Hug, .Hug) }
@@ -124,27 +247,47 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .Scale(n) => s.scale = n
         .Enc(e) => s.enc = e
         .Model(m) => s.model = m
+        .Pick(kind) => {
+            if !s.picking && s.phase != .Running {
+                s.pick_out = std.path.join(tmp_dir(), "animeup_pick_${std.sys.Process.pid()}.txt")
+                try { std.sys.Fs.remove(s.pick_out.clone())? } catch { _ => () }
+                let args: Vec<str> = ["pick", kind, s.pick_out.clone()]
+                if spawn_self(args, mut s) { s.picking = true
+                    s.tick = 0
+                    cmds.send(Msg.Tick) }
+            }
+        }
         .Update => {
             if s.phase != .Running {
-                s.phase = .Running
-                s.err = ""
-                s.stage = "Checking..."
-                launch(mut s, true)
-                cmds.send(Msg.Tick)
+                begin(mut s, "Checking...")
+                let args: Vec<str> = ["update", s.work.clone()]
+                if spawn_self(args, mut s) { cmds.send(Msg.Tick) } else { s.phase = .Failed }
             }
         }
         .Start => {
             if s.phase != .Running && s.src.len() > 0u64 {
-                s.phase = .Running
-                s.err = ""
-                s.stage = "Starting..."
-                launch(mut s, false)
-                cmds.send(Msg.Tick)
+                begin(mut s, "Starting...")
+                let me_dir = self_dir()
+                let args: Vec<str> = ["queue", s.src.clone(), "${s.scale}", find_ffmpeg(me_dir.clone()), std.path.join(me_dir, "ncnn"), s.work.clone(), s.model.clone(), s.enc.clone()]
+                if spawn_self(args, mut s) { cmds.send(Msg.Tick) } else { s.phase = .Failed }
             }
         }
         .Tick => {
-            read_progress(mut s)
-            if s.phase == .Running { cmds.after(std.time.millis(500), Msg.Tick) }
+            s.tick = s.tick + 1u64
+            if s.picking {
+                let t = try { std.sys.Fs.read_text(s.pick_out.clone())? } catch { _ => "" }
+                if t.trim().len() > 0u64 {
+                    s.src = clean_path(t)
+                    s.picking = false
+                    try { std.sys.Fs.remove(s.pick_out.clone())? } catch { _ => () }
+                }
+                if s.tick > 6000u64 { s.picking = false }
+            }
+            if s.phase == .Running {
+                read_progress(mut s)
+                read_items(mut s)
+            }
+            if s.picking || s.phase == .Running { cmds.after(std.time.millis(100), Msg.Tick) }
         }
         .Quit => cmds.push(ui.Effect.Quit)
     }
@@ -153,10 +296,21 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
 
 pub fn initial() -> State { State {} }
 
-fn find_ffmpeg(dir: str) -> str needs { std.sys.Env, std.sys.Fs } {
-    let exe = if tmp_is_windows() { "ffmpeg.exe" } else { "ffmpeg" }
-    let near = std.path.join(dir, exe)
-    if tmp_is_windows() || (try { std.sys.Fs.exists(near.clone())? } catch { _ => false }) { near } else { "ffmpeg" }
+fn begin(mut s: State, stage: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    s.phase = .Running
+    s.err = ""
+    s.stage = stage.clone()
+    s.done = 0u64
+    s.total = 0u64
+    s.tick = 0u64
+    s.names = []
+    s.marks = []
+    s.thumbs = []
+    s.work = std.path.join(tmp_dir(), "animeup_work_${std.sys.Process.pid()}")
+    try { std.sys.Fs.make_dir_all(s.work.clone())? } catch { _ => () }
+    for f in ["progress.txt", "items.txt"] {
+        try { std.sys.Fs.remove(std.path.join(s.work.clone(), f))? } catch { _ => () }
+    }
 }
 
 fn tmp_is_windows() -> bool needs { std.sys.Env } {
@@ -164,30 +318,31 @@ fn tmp_is_windows() -> bool needs { std.sys.Env } {
     v is .Some(x) && x == "Windows_NT"
 }
 
-/// Start the job as a separate process of this program (`animeup run ...`).
-fn launch(mut s: State, update: bool) needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
-    let me = try { std.sys.Process.self_path()? } catch { _ => { s.phase = .Failed
-        s.err = "cannot find this program"
-        return } }
-    let dir = parent_dir(me)
-    s.work = std.path.join(tmp_dir(), "animeup_work_${std.sys.Process.pid()}")
-    try { std.sys.Fs.make_dir_all(s.work.clone())? } catch { _ => () }
-    try { std.sys.Fs.remove(std.path.join(s.work.clone(), "progress.txt"))? } catch { _ => () }
+fn self_dir() -> str needs { std.sys.Process } {
+    let me = try { std.sys.Process.self_path()? } catch { _ => return "." }
+    parent_dir(me)
+}
+
+fn find_ffmpeg(dir: str) -> str needs { std.sys.Env, std.sys.Fs } {
+    let exe = if tmp_is_windows() { "ffmpeg.exe" } else { "ffmpeg" }
+    let near = std.path.join(dir, exe)
+    if tmp_is_windows() || (try { std.sys.Fs.exists(near.clone())? } catch { _ => false }) { near } else { "ffmpeg" }
+}
+
+/// Start another copy of this program with `args`, detached, so the window keeps running.
+fn spawn_self(args: Vec<str>, mut s: State) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let me = try { std.sys.Process.self_path()? } catch { _ => { s.err = "cannot find this program"
+        return false } }
     let c = std.sys.command(me)
-    if update {
-        for a in ["update", s.work.clone()] { std.sys.arg(mut c, a) }
-    } else {
-        for a in ["queue", s.src.clone(), "${s.scale}", find_ffmpeg(dir.clone()), std.path.join(dir.clone(), "ncnn"), s.work.clone(), s.model.clone(), s.enc.clone()] { std.sys.arg(mut c, a) }
-    }
-    let child = try { std.sys.spawn_io(c, std.sys.SpawnOptions { stdin: std.sys.StdinMode.Null, stdout: std.sys.Stream.Null, stderr: std.sys.Stream.Null, own_group: false, reset_sigpipe: true, detached: true })? } catch { _ => { s.phase = .Failed
-        s.err = "cannot start the job"
-        return } }
+    for a in args { std.sys.arg(mut c, a) }
+    let child = try { std.sys.spawn_io(c, std.sys.SpawnOptions { stdin: std.sys.StdinMode.Null, stdout: std.sys.Stream.Null, stderr: std.sys.Stream.Null, own_group: false, reset_sigpipe: true, detached: true })? } catch { _ => { s.err = "cannot start the helper"
+        return false } }
     match std.sys.IoChild.detach(move child) {
-        std.Result.Ok { value } => ()
+        std.Result.Ok { value } => true
         std.Result.Err { error: std.sys.IoDetachError { child: leftover, error } } => {
             std.sys.IoChild.abort(move leftover)
-            s.phase = .Failed
-            s.err = "cannot start the job"
+            s.err = "cannot start the helper"
+            false
         }
     }
 }
@@ -202,4 +357,22 @@ fn read_progress(mut s: State) needs { std.sys.Fs } {
     s.err = l[3].clone()
     if l[0] == "Done" { s.phase = .Done }
     if l[0] == "Failed" { s.phase = .Failed }
+}
+
+/// WORK/items.txt: one `<state>|<path>` line per video; WORK/thumb_<i>.raw: the 9x8 RGB preview.
+fn read_items(mut s: State) needs { std.sys.Fs } {
+    let t = try { std.sys.Fs.read_text(std.path.join(s.work.clone(), "items.txt"))? } catch { _ => return }
+    let names: Vec<str> = []
+    let marks: Vec<str> = []
+    for ln in t.split("\n") {
+        if ln.len() < 3u64 { continue }
+        marks.push(ln[0u64..1u64].clone())
+        names.push(file_name(ln[2u64..ln.len()].clone()))
+    }
+    s.names = names
+    s.marks = marks
+    for i in s.thumbs.len()..s.names.len() {
+        let raw = try { std.sys.Fs.read(std.path.join(s.work.clone(), "thumb_${i}.raw"))? } catch { _ => [] }
+        s.thumbs.push(raw)
+    }
 }
