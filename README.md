@@ -9,7 +9,10 @@ Upscales anime video with Real-ESRGAN (ncnn-vulkan) and FFmpeg. Written in [Bloo
 
 ## Install (Windows)
 
-Download `install.cmd` from this repository and double-click it. It fetches the latest `animeup.exe` from `dist/`, checks the SHA-256 against the published `.info`, then runs `setup.cmd`, which downloads the Real-ESRGAN ncnn upscaler and FFmpeg next to the program. Start `animeup.exe` afterwards. On Linux and macOS take the matching file from `dist/` and run `./setup.sh`.
+- **Ready-made:** take `animeup.exe` from `dist/`, run `setup.cmd` (downloads the Real-ESRGAN ncnn upscaler and FFmpeg next to it), then start `animeup.exe`.
+- **Build it yourself:** double-click `install-and-build.cmd`. It installs, once, the Visual Studio Build Tools (C++), LLVM and Blood 0.0.23, then runs `blood pkg fetch` and `blood build`. If it just installed something, run it again from a new Command Prompt when asked. Then run `setup.cmd`.
+
+On Linux and macOS take the matching file from `dist/` and run `./setup.sh`.
 
 Needs `ffmpeg` (next to the program or on PATH) and `ncnn/realesrgan-ncnn-vulkan` with its `models` folder (`setup.cmd` on Windows, `./setup.sh` elsewhere; `get_ffmpeg.cmd` fetches ffmpeg).
 
