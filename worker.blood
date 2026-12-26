@@ -76,7 +76,7 @@ fn dec_cmd(j: Job, p: Probe, chunk: u64, ci: u64) -> std.sys.Command needs { std
     try { std.sys.Fs.make_dir_all(din.clone())? } catch { _ => () }
     let start = (ci * chunk).to_f64() / p.fps_f
     let dec = std.sys.command(j.ffmpeg.clone())
-    for a in ["-y", "-v", "error", "-ss", "${start}", "-i", j.src.clone(), "-map", "0:v:0", "-an", "-sn", "-vf", "fps=${p.fps}", "-frames:v", "${chunk}", pjoin(din, "%06d.png")] { std.sys.arg(mut dec, a) }
+    for a in ["-y", "-v", "error", "-ss", "${start}", "-i", j.src.clone(), "-map", "0:v:0", "-an", "-sn", "-vf", "fps=${p.fps}", "-frames:v", "${chunk}", "-compression_level", "1", pjoin(din, "%06d.png")] { std.sys.arg(mut dec, a) }
     dec
 }
 

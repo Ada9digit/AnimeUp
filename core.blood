@@ -112,7 +112,7 @@ pub fn encoder_args(enc: str, threads: u64) -> Vec<str> {
     } else if enc == "amf" {
         for a in ["-c:v", "h264_amf", "-quality", "quality", "-rc", "cqp", "-qp_i", "19", "-qp_p", "19"] { v.push(a.clone()) }
     } else {
-        for a in ["-c:v", "libx264", "-preset", "fast", "-tune", "animation", "-crf", "17", "-threads"] { v.push(a.clone()) }
+        for a in ["-c:v", "libx264", "-preset", "veryfast", "-tune", "animation", "-crf", "17", "-threads"] { v.push(a.clone()) }
         v.push("${threads}")
     }
     v
