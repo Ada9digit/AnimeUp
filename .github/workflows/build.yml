@@ -57,9 +57,13 @@ jobs:
           Invoke-WebRequest https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.ps1 -OutFile install.ps1
           ./install.ps1 -Version 0.0.23
           "$HOME\.blood\bin" | Out-File -Append -FilePath $env:GITHUB_PATH
-      - name: Linux libraries for the window
+      - name: Linux: Clang 19 and the window libraries
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libwayland-dev libxcb1-dev libxkbcommon-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev
+        run: |
+          curl -fsSL https://apt.llvm.org/llvm.sh -o llvm.sh
+          sudo bash llvm.sh 19
+          sudo apt-get install -y libwayland-dev libxcb1-dev libxkbcommon-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev
+          echo "BLOOD_CC=clang-19" >> "$GITHUB_ENV"
       - run: blood pkg fetch
       - run: blood check
       - run: blood test
