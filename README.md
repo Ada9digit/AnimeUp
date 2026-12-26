@@ -10,7 +10,7 @@ AnimeUp: anime video upscaler for Windows, Linux and macOS (360p → 1080p). Rus
 
 ![360p vs 1080p, same frame](docs/compare.gif)
 
-*One frame of a 360x640 clip, upscaled 3x to 1080x1920 with AnimeUp (AnimeVideo v3). Left of the line: the 360p original, enlarged without smoothing. Right: the result. For a draggable slider, download `docs/compare-slider.html` and open it in a browser.*
+*One frame of a 360x640 clip, upscaled 3x to 1080x1920 with AnimeUp (AnimeVideo v3). Left of the line: the 360p original, enlarged without smoothing. Right: the result. Video version (10 s, the line sweeps across the whole clip): [docs/compare.mp4](docs/compare.mp4). For a draggable slider, download `docs/compare-slider.html` and open it in a browser.*
 
 ## Install (Windows, Command Prompt)
 
