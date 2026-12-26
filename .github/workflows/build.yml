@@ -64,12 +64,6 @@ jobs:
       - run: blood check
       - run: blood test
       - run: blood build
-      - name: Put the logo into animeup.exe (Windows file icon, taskbar, Explorer)
-        if: runner.os == 'Windows'
-        continue-on-error: true
-        run: |
-          curl -fsSL -o rcedit.exe https://github.com/electron/rcedit/releases/download/v2.0.0/rcedit-x64.exe
-          ./rcedit.exe animeup.exe --set-icon assets/icon.ico --set-version-string FileDescription "AnimeUp" --set-version-string ProductName "AnimeUp"
       - uses: actions/upload-artifact@v4
         with:
           name: animeup-${{ matrix.os }}
