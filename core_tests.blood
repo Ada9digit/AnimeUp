@@ -49,3 +49,22 @@ test "probe parsing" {
     assert r.fps == "24"
     assert parse_probe("no video here") is .None
 }
+
+test "parse_info accepts 40 and 64 hex sources" {
+    let h = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"
+    let s40 = "0123456789abcdef0123456789abcdef01234567"
+    let s64 = "${s40}89abcdef0123456789abcdef"
+    let a = parse_info("source=${s40}\nsha256=${h}\n")
+    assert a is .Some(_)
+    let b = parse_info("source=${s64}\nsha256=${h}")
+    assert b is .Some(_)
+    assert parse_info("source=abc\nsha256=def") is .None
+    assert parse_info("source=${s40}") is .None
+    assert parse_info("") is .None
+}
+
+test "update decision" {
+    assert update_state("", "abcdef0") == 2u8
+    assert update_state("ABCDEF0123", "abcdef0123") == 0u8
+    assert update_state("abcdef0123", "0123456789") == 1u8
+}

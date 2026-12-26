@@ -1,0 +1,81 @@
+/// In-app updater. Reads the small `.info` file published next to each build (`source=<commit>`, `sha256=<hash>`),
+/// compares the commit with BUILD_ID, downloads the new build with the system `curl`, checks its SHA-256 and swaps it in.
+/// The hash guards against a damaged download; trust in the build itself rests on the GitHub repository (builds are not signed).
+namespace animeup
+
+pub const RAW_BASE: str = "https://raw.githubusercontent.com/Ada9digit/AnimeUp/main/dist/"
+
+fn windows() -> bool needs { std.sys.Env } {
+    let v = std.sys.Env.var("OS")
+    v is .Some(x) && x == "Windows_NT"
+}
+
+fn curl_cmd() -> std.sys.Command needs { std.sys.Env } {
+    std.sys.command(if windows() { "curl.exe" } else { "curl" })
+}
+
+/// Published asset name for this system.
+fn asset() -> str needs { std.sys.Env, std.sys.Process } {
+    if windows() { return "animeup.exe" }
+    let c = std.sys.command("uname")
+    std.sys.arg(mut c, "-s")
+    let o = try { std.sys.Process.run_status(c)? } catch { _ => return "animeup-linux-x86_64" }
+    if o.stdout.starts_with("Darwin") { "animeup-macos-arm64" } else { "animeup-linux-x86_64" }
+}
+
+fn say(work: str, stage: str, err: str) needs { std.sys.Fs } {
+    try { std.sys.write_text(std.path.join(work, "progress.txt"), progress_text(stage, 0u64, 0u64, err))? } catch { _ => () }
+}
+
+fn quit(work: str, msg: str) -> u8 needs { std.sys.Fs } {
+    say(work, "Failed", msg)
+    1u8
+}
+
+/// `animeup update WORK`: check, and if a different build is published, install it. Result goes to WORK/progress.txt.
+pub fn update_now(work: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    try { std.sys.Fs.make_dir_all(work.clone())? } catch { _ => return 1u8 }
+    say(work, "Checking the published version...", "")
+    let name = asset()
+    let c = curl_cmd()
+    for a in ["-fsSL", "--max-time", "25", "${RAW_BASE}${name}.info"] { std.sys.arg(mut c, a) }
+    let o = try { std.sys.Process.run_status(c)? } catch { _ => return quit(work, "Could not run curl.") }
+    if !(o.status is .Code { code } && code == 0u8) { return quit(work, "Could not reach GitHub. Check your internet connection and try again.") }
+    let (pub_src, pub_hash) = match parse_info(o.stdout.clone()) {
+        .Some(t) => t
+        .None => return quit(work, "The published update information is not in the expected format.")
+    }
+    let st = update_state(BUILD_ID, pub_src.clone())
+    if st == 2u8 { say(work, "Done", "This is a developer build, so it cannot be compared. Download the published build to update.")
+        return 0u8 }
+    if st == 0u8 { say(work, "Done", "You already have the latest version (${BUILD_ID[0u64..7u64]}).")
+        return 0u8 }
+    say(work, "Downloading the new version...", "")
+    let me = try { std.sys.Process.self_path()? } catch { _ => return quit(work, "Cannot find this program.") }
+    let new_path = "${me}.new"
+    let d = curl_cmd()
+    for a in ["-fsSL", "--max-time", "600", "-o", new_path.clone(), "${RAW_BASE}${name}"] { std.sys.arg(mut d, a) }
+    let r = try { std.sys.Process.run_status(d)? } catch { _ => return quit(work, "Could not run curl.") }
+    if !(r.status is .Code { code } && code == 0u8) { return quit(work, "The download failed.") }
+    let data = try { std.sys.Fs.read(new_path.clone())? } catch { _ => return quit(work, "Cannot read the downloaded file.") }
+    let got = std.enc.hex_32(std.crypto.sha256(data))
+    if got != pub_hash {
+        try { std.sys.Fs.remove(new_path.clone())? } catch { _ => () }
+        return quit(work, "The downloaded file does not match its published checksum, so it was not installed.")
+    }
+    if !windows() {
+        let m = std.sys.command("chmod")
+        std.sys.arg(mut m, "+x")
+        std.sys.arg(mut m, new_path.clone())
+        let _ = try { std.sys.Process.run_status(m)? } catch { _ => return quit(work, "chmod failed.") }
+    }
+    let old = "${me}.old"
+    try { std.sys.Fs.remove(old.clone())? } catch { _ => () }
+    try { std.sys.Fs.rename(me.clone(), old.clone())? } catch { _ => return quit(work, "Cannot replace the program file.") }
+    try { std.sys.Fs.rename(new_path.clone(), me.clone())? } catch { _ => {
+        try { std.sys.Fs.rename(old.clone(), me.clone())? } catch { _ => () }
+        return quit(work, "Cannot put the new file in place.") } }
+    try { std.sys.Fs.remove(old)? } catch { _ => () }
+    say(work, "Done", "Updated to ${pub_src[0u64..7u64]}. Close and open AnimeUp again.")
+    0u8
+}

@@ -1,0 +1,4 @@
+/// Written by CI before each build with the commit the build comes from. Empty in a developer build.
+namespace animeup
+
+pub const BUILD_ID: str = ""

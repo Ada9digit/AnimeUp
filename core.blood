@@ -238,3 +238,39 @@ pub fn parse_probe(stderr: str) -> Option<Probe> {
     if r <= 0.0 { return .None }
     .Some(Probe { w, h, fps: rate_text(r), fps_f: r, duration })
 }
+
+fn is_hex(s: str, n: u64) -> bool {
+    if s.len() != n { return false }
+    for i in 0..n {
+        let c = s.byte(i)
+        let ok = (c >= 48u8 && c <= 57u8) || (c >= 97u8 && c <= 102u8) || (c >= 65u8 && c <= 70u8)
+        if !ok { return false }
+    }
+    true
+}
+
+fn info_value(text: str, key: str) -> Option<str> {
+    for l in text.split("\n") {
+        let t = l.trim()
+        let p = "${key}="
+        if t.starts_with(p) { return .Some(t[p.len()..t.len()].trim().clone()) }
+    }
+    .None
+}
+
+/// Parse the `.info` file published next to each build: `source=<commit, 40 or 64 hex>` and
+/// `sha256=<64 hex>`. Returns lowercase (source, sha256).
+pub fn parse_info(text: str) -> Option<(str, str)> {
+    let src = match info_value(text, "source") { .Some(x) => x, .None => return .None }
+    let hash = match info_value(text, "sha256") { .Some(x) => x, .None => return .None }
+    if (is_hex(src.clone(), 40u64) || is_hex(src.clone(), 64u64)) && is_hex(hash.clone(), 64u64) {
+        return .Some((lower(src), lower(hash)))
+    }
+    .None
+}
+
+/// 0 = this build is the published one, 1 = a different build is published, 2 = this is a dev build (no commit recorded).
+pub fn update_state(mine: str, published: str) -> u8 {
+    if mine.len() < 7u64 { return 2u8 }
+    if lower(mine) == lower(published) { 0u8 } else { 1u8 }
+}

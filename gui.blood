@@ -5,11 +5,13 @@ namespace animeup
 
 @derive(Copy, Eq) pub enum Phase { Idle, Running, Done, Failed }
 
-pub enum Msg { Src(str), Scale(u64), Start, Tick, Quit }
+pub enum Msg { Src(str), Scale(u64), Enc(str), Model(str), Update, Start, Tick, Quit }
 
 pub struct State {
     src: str = ""
     scale: u64 = 2
+    enc: str = "x264"
+    model: str = "animevideov3"
     phase: Phase = .Idle
     stage: str = "Ready."
     done: u64 = 0
@@ -42,13 +44,28 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     let root = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(20.0) })
     v.col("root", ui.Box { h: .Fill, gap: 12.0, style: root }) { mut v =>
         v.text("title", "AnimeUp - upscale anime video with Real-ESRGAN", ui.StyleId.none())
-        v.field("src", "Video file (paste the path)", s.src.clone(), ui.FieldSpec {}) { move next => Msg.Src(next) }
+        v.field("src", "Video file or folder (paste the path)", s.src.clone(), ui.FieldSpec {}) { move next => Msg.Src(next) }
         v.row("scale", ui.Box { gap: 8.0 }) { mut v =>
             v.text("sl", "Scale", ui.StyleId.none())
             v.button("x2", "x2", Msg.Scale(2u64))
             v.button("x3", "x3", Msg.Scale(3u64))
             v.button("x4", "x4", Msg.Scale(4u64))
             v.text("sv", "selected: x${s.scale}", ui.StyleId.none())
+        }
+        v.row("enc", ui.Box { gap: 8.0 }) { mut v =>
+            v.text("el", "Encoder", ui.StyleId.none())
+            v.button("e1", "x264", Msg.Enc("x264"))
+            v.button("e2", "NVIDIA", Msg.Enc("nvenc"))
+            v.button("e3", "Intel", Msg.Enc("qsv"))
+            v.button("e4", "AMD", Msg.Enc("amf"))
+            v.button("e5", "Apple", Msg.Enc("videotoolbox"))
+            v.text("ev", "selected: ${s.enc}", ui.StyleId.none())
+        }
+        v.row("model", ui.Box { gap: 8.0 }) { mut v =>
+            v.text("ml", "Model", ui.StyleId.none())
+            v.button("m1", "Anime video v3", Msg.Model("animevideov3"))
+            v.button("m2", "x4plus anime", Msg.Model("x4plus-anime"))
+            v.text("mv", "selected: ${s.model}", ui.StyleId.none())
         }
         if s.phase == .Running {
             v.text("busy", "Working... ${s.done} / ${s.total} frames", ui.StyleId.none())
@@ -60,6 +77,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             v.text("pct", "${(pct(s) * 100.0).to_u64()} %", ui.StyleId.none())
         }
         if s.err.len() > 0u64 { v.text("err", s.err.clone(), ui.StyleId.none()) }
+        if s.phase != .Running { v.button("upd", "Check version and update now", Msg.Update) }
         v.button("quit", "Close", Msg.Quit)
     }
 }
@@ -68,12 +86,23 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     match msg {
         .Src(x) => s.src = clean_path(x)
         .Scale(n) => s.scale = n
+        .Enc(e) => s.enc = e
+        .Model(m) => s.model = m
+        .Update => {
+            if s.phase != .Running {
+                s.phase = .Running
+                s.err = ""
+                s.stage = "Checking..."
+                launch(mut s, true)
+                cmds.send(Msg.Tick)
+            }
+        }
         .Start => {
             if s.phase != .Running && s.src.len() > 0u64 {
                 s.phase = .Running
                 s.err = ""
                 s.stage = "Starting..."
-                launch(mut s)
+                launch(mut s, false)
                 cmds.send(Msg.Tick)
             }
         }
@@ -100,16 +129,20 @@ fn tmp_is_windows() -> bool needs { std.sys.Env } {
 }
 
 /// Start the job as a separate process of this program (`animeup run ...`).
-fn launch(mut s: State) needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+fn launch(mut s: State, update: bool) needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
     let me = try { std.sys.Process.self_path()? } catch { _ => { s.phase = .Failed
         s.err = "cannot find this program"
         return } }
     let dir = parent_dir(me)
-    s.dst = unique_dst(s.src.clone(), "", s.scale, [])
     s.work = std.path.join(tmp_dir(), "animeup_work_${std.sys.Process.pid()}")
     try { std.sys.Fs.make_dir_all(s.work.clone())? } catch { _ => () }
+    try { std.sys.Fs.remove(std.path.join(s.work.clone(), "progress.txt"))? } catch { _ => () }
     let c = std.sys.command(me)
-    for a in ["run", s.src.clone(), s.dst.clone(), "${s.scale}", find_ffmpeg(dir.clone()), std.path.join(dir.clone(), "ncnn"), s.work.clone()] { std.sys.arg(mut c, a) }
+    if update {
+        for a in ["update", s.work.clone()] { std.sys.arg(mut c, a) }
+    } else {
+        for a in ["queue", s.src.clone(), "${s.scale}", find_ffmpeg(dir.clone()), std.path.join(dir.clone(), "ncnn"), s.work.clone(), s.model.clone(), s.enc.clone()] { std.sys.arg(mut c, a) }
+    }
     let child = try { std.sys.spawn_io(c, std.sys.SpawnOptions { stdin: std.sys.StdinMode.Null, stdout: std.sys.Stream.Null, stderr: std.sys.Stream.Null, own_group: false, reset_sigpipe: true, detached: true })? } catch { _ => { s.phase = .Failed
         s.err = "cannot start the job"
         return } }

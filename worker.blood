@@ -5,7 +5,7 @@ namespace animeup
 
 pub struct Job {
     src: str, dst: str, scale: u64, model: str, enc: str, jobs: str, gpu: str, tile: u64,
-    ffmpeg: str, ncnn: str, work: str
+    ffmpeg: str, ncnn: str, work: str, label: str = ""
 }
 
 fn is_windows() -> bool needs { std.sys.Env } {
@@ -46,8 +46,9 @@ fn report(work: str, stage: str, done: u64, total: u64, err: str) needs { std.sy
     try { std.sys.write_text(pjoin(work, "progress.txt"), progress_text(stage, done, total, err))? } catch { _ => () }
 }
 
-fn bail(work: str, msg: str, done: u64, total: u64) -> u8 needs { std.sys.Fs } {
-    report(work, "Failed", done, total, msg)
+fn bail(j: Job, msg: str, done: u64, total: u64) -> u8 needs { std.sys.Fs } {
+    let stage = if j.label == "" { "Failed" } else { "${j.label}failed" }
+    report(j.work.clone(), stage, done, total, msg)
     1u8
 }
 
@@ -68,14 +69,14 @@ fn probe_video(ffmpeg: str, src: str) -> Option<Probe> needs { std.sys.Process }
 /// Runs the whole job. Returns 0 on success.
 pub fn run_job(j: Job) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
     try { std.sys.Fs.make_dir_all(j.work)? } catch { _ => return 1u8 }
-    if !valid_jobs(j.jobs) { return bail(j.work, "Threads must look like load:proc:save, e.g. 2:2:2", 0u64, 0u64) }
-    if j.scale < 2u64 || j.scale > 4u64 { return bail(j.work, "Scale must be 2, 3 or 4", 0u64, 0u64) }
-    if !(try { std.sys.Fs.exists(j.src)? } catch { _ => false }) { return bail(j.work, "Input video not found.", 0u64, 0u64) }
-    if j.src == j.dst { return bail(j.work, "Output must differ from input.", 0u64, 0u64) }
-    report(j.work, "Reading video info...", 0u64, 0u64, "")
+    if !valid_jobs(j.jobs) { return bail(j, "Threads must look like load:proc:save, e.g. 2:2:2", 0u64, 0u64) }
+    if j.scale < 2u64 || j.scale > 4u64 { return bail(j, "Scale must be 2, 3 or 4", 0u64, 0u64) }
+    if !(try { std.sys.Fs.exists(j.src)? } catch { _ => false }) { return bail(j, "Input video not found.", 0u64, 0u64) }
+    if j.src == j.dst { return bail(j, "Output must differ from input.", 0u64, 0u64) }
+    report(j.work, "${j.label}Reading video info...", 0u64, 0u64, "")
     let p = match probe_video(j.ffmpeg, j.src) {
         .Some(q) => q
-        .None => return bail(j.work, "No video stream found (is ffmpeg correct?).", 0u64, 0u64)
+        .None => return bail(j, "No video stream found (is ffmpeg correct?).", 0u64, 0u64)
     }
     let total = (p.duration * p.fps_f + 0.5).to_u64()
     let chunk = default_chunk(p.w, p.h, j.scale)
@@ -89,43 +90,43 @@ pub fn run_job(j: Job) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process } 
         let dout = pjoin(j.work, "out")
         remove_tree(din)
         remove_tree(dout)
-        try { std.sys.Fs.make_dir_all(din)? } catch { _ => return bail(j.work, "cannot create work folder", done, total) }
-        try { std.sys.Fs.make_dir_all(dout)? } catch { _ => return bail(j.work, "cannot create work folder", done, total) }
-        report(j.work, "Chunk ${ci + 1u64} of ${n}: reading frames", done, total, "")
+        try { std.sys.Fs.make_dir_all(din)? } catch { _ => return bail(j, "cannot create work folder", done, total) }
+        try { std.sys.Fs.make_dir_all(dout)? } catch { _ => return bail(j, "cannot create work folder", done, total) }
+        report(j.work, "${j.label}Chunk ${ci + 1u64} of ${n}: reading frames", done, total, "")
         let start = (ci * chunk).to_f64() / p.fps_f
         let dec = std.sys.command(j.ffmpeg)
         for a in ["-y", "-v", "error", "-ss", "${start}", "-i", j.src.clone(), "-map", "0:v:0", "-an", "-sn", "-vf", "fps=${p.fps}", "-frames:v", "${chunk}", pjoin(din, "%06d.png")] { std.sys.arg(mut dec, a) }
-        if !sh(dec) { return bail(j.work, "ffmpeg could not read the video.", done, total) }
+        if !sh(dec) { return bail(j, "ffmpeg could not read the video.", done, total) }
         let got = count_files(din)
         if got == 0u64 { break done }
-        report(j.work, "Chunk ${ci + 1u64} of ${n}: upscaling on GPU", done, total, "")
+        report(j.work, "${j.label}Chunk ${ci + 1u64} of ${n}: upscaling on GPU", done, total, "")
         let up = std.sys.command(pjoin(j.ncnn, if is_windows() { "realesrgan-ncnn-vulkan.exe" } else { "realesrgan-ncnn-vulkan" }))
         for a in ["-i", din.clone(), "-o", dout.clone(), "-n", name.clone(), "-s", "${j.scale}", "-m", models.clone(), "-f", "png", "-j", j.jobs.clone()] { std.sys.arg(mut up, a) }
         if j.gpu != "auto" && j.gpu != "" { std.sys.arg(mut up, "-g"); std.sys.arg(mut up, j.gpu.clone()) }
         if j.tile != 0u64 { std.sys.arg(mut up, "-t"); std.sys.arg(mut up, "${j.tile}") }
-        if !sh(up) { return bail(j.work, "realesrgan-ncnn-vulkan failed (GPU or model problem).", done, total) }
-        if count_files(dout) != got { return bail(j.work, "GPU produced ${count_files(dout)} of ${got} frames.", done, total) }
-        report(j.work, "Chunk ${ci + 1u64} of ${n}: encoding", done, total, "")
+        if !sh(up) { return bail(j, "realesrgan-ncnn-vulkan failed (GPU or model problem).", done, total) }
+        if count_files(dout) != got { return bail(j, "GPU produced ${count_files(dout)} of ${got} frames.", done, total) }
+        report(j.work, "${j.label}Chunk ${ci + 1u64} of ${n}: encoding", done, total, "")
         let seg = pjoin(j.work, "seg_${ci}.mp4")
         let en = std.sys.command(j.ffmpeg)
         for a in ["-y", "-hide_banner", "-loglevel", "error", "-framerate", p.fps.clone(), "-i", pjoin(dout, "%06d.png"), "-vf", "crop=trunc(iw/2)*2:trunc(ih/2)*2"] { std.sys.arg(mut en, a) }
         for a in encoder_args(j.enc, 4u64) { std.sys.arg(mut en, a) }
         for a in ["-pix_fmt", "yuv420p", seg.clone()] { std.sys.arg(mut en, a) }
-        if !sh(en) { return bail(j.work, "ffmpeg could not encode the video.", done, total) }
+        if !sh(en) { return bail(j, "ffmpeg could not encode the video.", done, total) }
         list.push_str("file '${seg}'\n")
         continue(ci + 1u64, done + got)
     }
     remove_tree(pjoin(j.work, "in"))
     remove_tree(pjoin(j.work, "out"))
-    if done == 0u64 { return bail(j.work, "No frames could be read from the video.", 0u64, total) }
-    report(j.work, "Adding audio...", done, total, "")
+    if done == 0u64 { return bail(j, "No frames could be read from the video.", 0u64, total) }
+    report(j.work, "${j.label}Adding audio...", done, total, "")
     let lf = pjoin(j.work, "list.txt")
-    try { std.sys.write_text(lf, list.to_str() ?? "")? } catch { _ => return bail(j.work, "cannot write the chunk list", done, total) }
+    try { std.sys.write_text(lf, list.to_str() ?? "")? } catch { _ => return bail(j, "cannot write the chunk list", done, total) }
     let parent = parent_dir(j.dst)
     if parent != "" { try { std.sys.Fs.make_dir_all(parent)? } catch { _ => () } }
     let ok = mux(j, lf, "copy") || mux(j, lf, "aac")
-    if !ok { return bail(j.work, "ffmpeg could not write the output file.", done, total) }
-    report(j.work, "Done", done, done, "")
+    if !ok { return bail(j, "ffmpeg could not write the output file.", done, total) }
+    report(j.work, if j.label == "" { "Done" } else { "${j.label}finished" }, done, done, "")
     0u8
 }
 
@@ -135,4 +136,48 @@ fn mux(j: Job, list: str, audio: str) -> bool needs { std.sys.Process } {
     if audio == "aac" { std.sys.arg(mut m, "-b:a"); std.sys.arg(mut m, "192k") }
     for a in ["-shortest", "-movflags", "+faststart", j.dst.clone()] { std.sys.arg(mut m, a) }
     sh(m)
+}
+
+/// All videos under `path` (a file, or a folder searched up to six levels deep). Our own `_AI_` outputs are skipped inside folders.
+pub fn collect_videos(path: str, depth: u64, mut out: Vec<str>) needs { std.sys.Fs } {
+    let l = try { std.sys.Fs.list(path.clone())? } catch { _ => {
+        if is_video(path.clone()) { out.push(path.clone()) }
+        return } }
+    if depth > 6u64 { return }
+    for e in l {
+        let p = std.path.join(path.clone(), e.name.clone())
+        if e.kind == std.sys.FileKind.Dir { collect_videos(p, depth + 1u64, mut out) }
+        else if e.kind == std.sys.FileKind.File && is_video(e.name.clone()) && !is_output_name(stem(e.name.clone())) { out.push(p) }
+    }
+}
+
+/// Process every video found under `input`, one after another. Finishes with stage Done (or Failed listing what went wrong).
+pub fn run_queue(input: str, base: Job) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    try { std.sys.Fs.make_dir_all(base.work.clone())? } catch { _ => return 1u8 }
+    let files: Vec<str> = []
+    collect_videos(input, 0u64, mut files)
+    if files.len() == 0u64 { report(base.work.clone(), "Failed", 0u64, 0u64, "No video found there.")
+        return 1u8 }
+    let taken: Vec<str> = []
+    let errs = std.bytes.Bytes.new()
+    let ok = loop (i: u64 = 0u64, ok: u64 = 0u64) {
+        if i >= files.len() { break ok }
+        let src = files[i].clone()
+        let first = unique_dst(src.clone(), "", base.scale, taken)
+        let dst = loop (n: u64 = 1u64, cur: str = first) {
+            if n > 9999u64 || !(try { std.sys.Fs.exists(cur.clone())? } catch { _ => false }) { break cur }
+            continue(n + 1u64, unique_dst(src.clone(), "", base.scale, [cur]))
+        }
+        taken.push(dst.clone())
+        let j = Job { src: src.clone(), dst, scale: base.scale, model: base.model.clone(), enc: base.enc.clone(), jobs: base.jobs.clone(), gpu: base.gpu.clone(), tile: base.tile,
+            ffmpeg: base.ffmpeg.clone(), ncnn: base.ncnn.clone(), work: base.work.clone(), label: "File ${i + 1u64} of ${files.len()} (${file_name(src.clone())}): " }
+        let r = run_job(j)
+        if r != 0u8 { errs.push_str("${file_name(src)}: failed. ") }
+        continue(i + 1u64, if r == 0u8 { ok + 1u64 } else { ok })
+    }
+    let msg = errs.to_str() ?? ""
+    if msg.len() > 0u64 { report(base.work.clone(), "Failed", ok, files.len(), "${ok} of ${files.len()} done. ${msg}See the progress lines above for the reason of the last failure.")
+        return 1u8 }
+    report(base.work.clone(), "Done", ok, files.len(), "")
+    0u8
 }

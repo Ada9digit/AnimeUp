@@ -57,6 +57,8 @@ jobs:
           Invoke-WebRequest https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.ps1 -OutFile install.ps1
           ./install.ps1 -Version 0.0.23
           "$env:LOCALAPPDATA\Programs\Blood\bin" | Out-File -Append -Encoding utf8 -FilePath $env:GITHUB_PATH
+      - name: Record the commit this build comes from
+        run: printf 'namespace animeup\n\npub const BUILD_ID: str = "%s"\n' "$GITHUB_SHA" > build_id.blood
       - run: blood pkg fetch
       - run: blood check
       - run: blood test
