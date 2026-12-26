@@ -7,12 +7,28 @@ Upscales anime video with Real-ESRGAN (ncnn-vulkan) and FFmpeg. Written in [Bloo
 - `animeup run SRC DST SCALE FFMPEG NCNN_DIR WORK [MODEL ENC JOBS GPU TILE]` runs one job from the command line; progress is written to `WORK/progress.txt`.
 - `animeup name FILE [OUTDIR] [SCALE]` and `animeup probe FILE [FFMPEG]` print the output name and the video info.
 
-## Install (Windows)
+## Install
 
-- **Ready-made:** take `animeup.exe` from `dist/`, run `setup.cmd` (downloads the Real-ESRGAN ncnn upscaler and FFmpeg next to it), then start `animeup.exe`.
-- **Build it yourself:** double-click `install-and-build.cmd`. It installs, once, the Visual Studio Build Tools (C++), LLVM and Blood 0.0.23, then runs `blood pkg fetch` and `blood build`. If it just installed something, run it again from a new Command Prompt when asked. Then run `setup.cmd`.
+Open **Command Prompt** and run:
 
-On Linux and macOS take the matching file from `dist/` and run `./setup.sh`.
+```cmd
+curl.exe -L -o animeup.exe "https://raw.githubusercontent.com/Ada9digit/AnimeUp/main/dist/animeup.exe"
+curl.exe -L -O "https://raw.githubusercontent.com/Ada9digit/AnimeUp/main/setup.cmd" -O "https://raw.githubusercontent.com/Ada9digit/AnimeUp/main/get_ffmpeg.cmd"
+setup.cmd
+animeup.exe
+```
+
+`setup.cmd` downloads the Real-ESRGAN ncnn upscaler and FFmpeg next to the program (once). To update, use the **Check version and update now** button, or run the first line again.
+
+**Linux (x64) and macOS (Apple Silicon):**
+
+```sh
+curl -L -o animeup "https://raw.githubusercontent.com/Ada9digit/AnimeUp/main/dist/animeup-linux-x86_64"   # macOS: dist/animeup-macos-arm64
+curl -L -O "https://raw.githubusercontent.com/Ada9digit/AnimeUp/main/setup.sh"
+chmod +x animeup && sh setup.sh && ./animeup
+```
+
+To build it yourself instead: install [Blood](https://github.com/anomalyco/blood) 0.0.23 (on Windows also LLVM and the Visual Studio C++ Build Tools), then `blood pkg fetch` and `blood build`.
 
 Needs `ffmpeg` (next to the program or on PATH) and `ncnn/realesrgan-ncnn-vulkan` with its `models` folder (`setup.cmd` on Windows, `./setup.sh` elsewhere; `get_ffmpeg.cmd` fetches ffmpeg).
 
