@@ -70,6 +70,20 @@ jobs:
         run: |
           curl -fsSL -o rcedit.exe https://github.com/electron/rcedit/releases/download/v2.0.0/rcedit-x64.exe
           ./rcedit.exe animeup.exe --set-icon assets/icon.ico --set-version-string FileDescription "AnimeUp" --set-version-string ProductName "AnimeUp"
+      - name: Windows - list the icon resources in animeup.exe (diagnostic)
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        run: |
+          PY="$(command -v python3 || command -v python)"
+          "$PY" -m pip install -q pefile
+          "$PY" - <<'PYEOF'
+          import pefile
+          pe = pefile.PE("animeup.exe")
+          for e in pe.DIRECTORY_ENTRY_RESOURCE.entries:
+              if e.id in (3, 14):
+                  for n in e.directory.entries:
+                      print("TYPE", "RT_ICON" if e.id == 3 else "RT_GROUP_ICON", "id", n.id, "name", n.name, "langs", [l.id for l in n.directory.entries])
+          PYEOF
       - name: Windows - no console window behind the app (PE subsystem GUI)
         if: runner.os == 'Windows'
         continue-on-error: true

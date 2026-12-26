@@ -13,6 +13,16 @@ Upscales anime video with Real-ESRGAN (ncnn-vulkan) and FFmpeg. Written in [Bloo
 
 The same comparison as a video: [docs/compare.mp4](docs/compare.mp4).
 
+## Window
+
+Idle: pick a video or folder, scale, encoder and model, then Start.
+
+<p align="center"><img src="docs/ui-idle.png" width="720" alt="AnimeUp window, ready to start"></p>
+
+While it works the options fold away: the stage, a live frame counter (frames done of total), **Cancel all** / **Skip this video**, and one card per video with its preview and progress.
+
+<p align="center"><img src="docs/ui-running.png" width="720" alt="AnimeUp window while upscaling, with frame counter and Cancel all"></p>
+
 - `animeup` with no arguments opens the window: paste a video or folder path (folders are searched, our own `_AI_` outputs are skipped), pick scale, encoder and model, press Start. Files are processed one after another in a separate process, so the window stays responsive. **Check version and update now** replaces the program with the published build after checking its SHA-256.
 - `animeup queue INPUT SCALE FFMPEG NCNN_DIR WORK [MODEL ENC JOBS GPU TILE]` and `animeup update WORK` are what the window starts.
 - `animeup run SRC DST SCALE FFMPEG NCNN_DIR WORK [MODEL ENC JOBS GPU TILE]` runs one job from the command line; progress is written to `WORK/progress.txt`.
