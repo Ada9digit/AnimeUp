@@ -1,0 +1,51 @@
+namespace animeup
+
+test "video and output names" {
+    assert is_video("a/B.MKV")
+    assert is_video("C:\\v\\x.mp4")
+    assert !is_video("a/b.txt")
+    assert !is_video("noext")
+    assert is_output_name("ep01_AI_2x")
+    assert is_output_name("ep01_AI_3x (2)")
+    assert !is_output_name("ep01")
+    assert !is_output_name("ep_AI_notes")
+    assert stem("d/a.mkv") == "a"
+    assert file_name("d/e/a.mkv") == "a.mkv"
+}
+
+test "unique destination" {
+    assert unique_dst("d/a.mkv", "", 2u64, []) == "d/a_AI_2x.mp4"
+    let taken: Vec<str> = ["o/a_AI_2x.mp4", "o/a_AI_2x (2).mp4"]
+    assert unique_dst("d/a.mkv", "o", 2u64, taken) == "o/a_AI_2x (3).mp4"
+}
+
+test "model, encoder, chunk, jobs" {
+    assert model_file("x4plus-anime", 2u64) == "realesrgan-x4plus-anime"
+    assert model_file("animevideov3", 3u64) == "realesr-animevideov3-x3"
+    let x = encoder_args("", 4u64)
+    assert x[1] == "libx264"
+    assert x[x.len() - 1u64] == "4"
+    assert encoder_args("nvenc", 4u64)[1] == "h264_nvenc"
+    assert default_chunk(1280u64, 720u64, 2u64) == 1200000000u64 / ((1280u64 * 720u64 + 2560u64 * 1440u64) * 3u64 / 2u64)
+    assert default_chunk(64u64, 64u64, 2u64) == 480u64
+    assert valid_jobs("2:2:2")
+    assert valid_jobs("1:2:2")
+    assert !valid_jobs("2:2")
+    assert !valid_jobs("a:b:c")
+}
+
+test "probe parsing" {
+    let s = "Input #0, mov,mp4, from 'a.mp4':\n  Duration: 00:01:30.50, start: 0.000000, bitrate: 1000 kb/s\n    Stream #0:0(und): Video: h264 (High) (avc1 / 0x31637661), yuv420p(tv, bt709), 1920x1080 [SAR 1:1 DAR 16:9], 900 kb/s, 23.98 fps, 23.98 tbr, 24k tbn (default)\n    Stream #0:1(und): Audio: aac (LC), 48000 Hz\n"
+    let p = parse_probe(s)
+    assert p is .Some(_)
+    let q = p ?? Probe { w: 0u64, h: 0u64, fps: "", fps_f: 0.0, duration: 0.0 }
+    assert q.w == 1920u64
+    assert q.h == 1080u64
+    assert q.fps == "24000/1001"
+    assert q.duration > 90.4 && q.duration < 90.6
+    let t = "  Duration: 00:00:03.00\n    Stream #0:0: Video: h264, yuv420p, 320x180, 18.51 fps, 24 tbr, 12288 tbn\n"
+    let r = parse_probe(t) ?? Probe { w: 0u64, h: 0u64, fps: "", fps_f: 0.0, duration: 0.0 }
+    assert r.w == 320u64
+    assert r.fps == "24"
+    assert parse_probe("no video here") is .None
+}

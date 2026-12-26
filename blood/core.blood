@@ -1,0 +1,240 @@
+/// Portable AnimeUp logic (mirror of src/lib.rs). Pure functions, no I/O.
+namespace animeup
+
+pub const VIDEO_EXTS: [str; 11] = ["mp4", "mkv", "avi", "mov", "webm", "m4v", "wmv", "flv", "ts", "mpg", "mpeg"]
+
+/// ASCII-lowercase copy of `s`.
+pub fn lower(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let n = s.len()
+    for i in 0..n {
+        let c = s.byte(i)
+        if c >= 65u8 && c <= 90u8 { out.push_byte(c + 32u8) } else { out.push_byte(c) }
+    }
+    out.to_str() ?? ""
+}
+
+/// Extension after the last dot of the last path component, or "".
+pub fn extension(name: str) -> str {
+    let base = file_name(name)
+    let dot = std.text.rfind(base, ".") catch { _ => return "" }
+    if dot == 0u64 { return "" }
+    base[dot + 1u64..base.len()].clone()
+}
+
+/// Last path component (both `/` and `\` separate components).
+pub fn file_name(path: str) -> str {
+    let n = path.len()
+    let start = loop (i: u64 = n) {
+        if i == 0u64 { break 0u64 }
+        let c = path.byte(i - 1u64)
+        if c == 47u8 || c == 92u8 { break i }
+        continue(i - 1u64)
+    }
+    path[start..n].clone()
+}
+
+/// File name without its last extension.
+pub fn stem(path: str) -> str {
+    let base = file_name(path)
+    let dot = std.text.rfind(base, ".") catch { _ => return base }
+    if dot == 0u64 { return base }
+    base[0u64..dot].clone()
+}
+
+pub fn is_video(path: str) -> bool {
+    let e = lower(extension(path))
+    for x in VIDEO_EXTS { if x == e { return true } }
+    false
+}
+
+fn all_digits(s: str) -> bool {
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c < 48u8 || c > 57u8 { return false }
+    }
+    true
+}
+
+/// True for names this program writes (`<name>_AI_2x`), so a folder run never feeds results back in.
+pub fn is_output_name(stem_: str) -> bool {
+    let i = std.text.rfind(stem_, "_AI_") catch { _ => return false }
+    let rest = stem_[i + 4u64..stem_.len()].clone()
+    let word = rest.split(" ")[0]
+    let n = word.len()
+    if n < 2u64 { return false }
+    if word.byte(n - 1u64) != 120u8 { return false }
+    all_digits(word[0u64..n - 1u64].clone())
+}
+
+/// `<dir>/<stem>_AI_<scale>x.mp4`, or `... (n).mp4` when `taken` lists the name.
+pub fn unique_dst(src: str, out_dir: str, scale: u64, taken: [str]) -> str {
+    let dir = if out_dir.len() > 0u64 { out_dir } else { parent_dir(src) }
+    let base = "${stem(src)}_AI_${scale}x"
+    let first = join(dir, "${base}.mp4")
+    if !has(taken, first) { return first }
+    for n in 2..10000 {
+        let c = join(dir, "${base} (${n}).mp4")
+        if !has(taken, c) { return c }
+    }
+    first
+}
+
+pub fn parent_dir(path: str) -> str {
+    let n = path.len()
+    let cut = loop (i: u64 = n) {
+        if i == 0u64 { break 0u64 }
+        let c = path.byte(i - 1u64)
+        if c == 47u8 || c == 92u8 { break i - 1u64 }
+        continue(i - 1u64)
+    }
+    path[0u64..cut].clone()
+}
+
+fn join(dir: str, move name: str) -> str {
+    if dir.len() == 0u64 { name } else { "${dir}/${name}" }
+}
+
+/// ncnn model base name. `x4plus-anime` ignores the scale.
+pub fn model_file(model: str, scale: u64) -> str {
+    if model == "x4plus-anime" { "realesrgan-x4plus-anime" } else { "realesr-animevideov3-x${scale}" }
+}
+
+/// ffmpeg encoder arguments. Unknown names fall back to x264.
+pub fn encoder_args(enc: str, threads: u64) -> Vec<str> {
+    let v: Vec<str> = []
+    if enc == "nvenc" {
+        for a in ["-c:v", "h264_nvenc", "-rc", "vbr", "-cq", "19", "-b:v", "0"] { v.push(a.clone()) }
+    } else if enc == "qsv" {
+        for a in ["-c:v", "h264_qsv", "-global_quality", "19"] { v.push(a.clone()) }
+    } else if enc == "videotoolbox" || enc == "vt" {
+        for a in ["-c:v", "h264_videotoolbox", "-q:v", "70"] { v.push(a.clone()) }
+    } else if enc == "amf" {
+        for a in ["-c:v", "h264_amf", "-quality", "quality", "-rc", "cqp", "-qp_i", "19", "-qp_p", "19"] { v.push(a.clone()) }
+    } else {
+        for a in ["-c:v", "libx264", "-preset", "fast", "-tune", "animation", "-crf", "17", "-threads"] { v.push(a.clone()) }
+        v.push("${threads}")
+    }
+    v
+}
+
+/// Frames per chunk so one chunk of PNGs stays near 1.2 GB (24..=480).
+pub fn default_chunk(w: u64, h: u64, scale: u64) -> u64 {
+    let ow = w * scale
+    let oh = h * scale
+    let per = (w * h + ow * oh) * 3u64 / 2u64
+    let d = if per == 0u64 { 1u64 } else { per }
+    std.num.clamp(1200000000u64 / d, 24u64, 480u64)
+}
+
+/// `--jobs load:proc:save`, each 1-2 digits.
+pub fn valid_jobs(j: str) -> bool {
+    let p = j.split(":")
+    if p.len() != 3u64 { return false }
+    for x in p {
+        if x.len() == 0u64 || x.len() > 2u64 || !all_digits(x) { return false }
+    }
+    true
+}
+
+/// A rate as ffmpeg wants it: NTSC rationals, integers, else 5 decimals.
+pub fn rate_text(x: f64) -> str {
+    if near(x, 23.976) { return "24000/1001" }
+    if near(x, 29.97) { return "30000/1001" }
+    if near(x, 59.94) { return "60000/1001" }
+    if near(x, 119.88) { return "120000/1001" }
+    let r = (x + 0.5).to_u64().to_f64()
+    if abs(x - r) < 0.005 { return "${r.to_u64()}" }
+    fixed5(x)
+}
+
+fn abs(x: f64) -> f64 { if x < 0.0 { 0.0 - x } else { x } }
+fn near(x: f64, v: f64) -> bool { abs(x - v) < 0.01 }
+
+fn fixed5(x: f64) -> str {
+    let whole = x.to_u64()
+    let frac = ((x - whole.to_f64()) * 100000.0 + 0.5).to_u64()
+    let f = "${frac}"
+    let pad = std.bytes.Bytes.new()
+    for _ in f.len()..5u64 { pad.push_byte(48u8) }
+    pad.push_str(f)
+    "${whole}.${pad.to_str() ?? ""}"
+}
+
+pub struct Probe { w: u64, h: u64, fps: str, fps_f: f64, duration: f64 }
+
+fn parse_num_before(line: str, key: str) -> Option<f64> {
+    for tok in line.split(",") {
+        let t = tok.trim_end()
+        if t.ends_with(key) {
+            let first = t.trim().split(" ")[0]
+            let r: Option<f64> = try { .Some(std.num.parse_f64(first)?) } catch { _ => .None }
+            return r
+        }
+    }
+    .None
+}
+
+fn has(list: [str], x: str) -> bool {
+    for y in list { if y == x { return true } }
+    false
+}
+
+fn parse_duration(text: str) -> f64 {
+    let i = std.text.find(text, "Duration: ") catch { _ => return 0.0 }
+    let rest = text[i + 10u64..text.len()].clone()
+    let end = loop (k: u64 = 0u64) {
+        if k >= rest.len() { break k }
+        let c = rest.byte(k)
+        if (c >= 48u8 && c <= 57u8) || c == 58u8 || c == 46u8 { continue(k + 1u64) }
+        break k
+    }
+    let t = rest[0u64..end].clone()
+    let parts = t.split(":")
+    if parts.len() != 3u64 { return 0.0 }
+    let h = num(parts[0])
+    let m = num(parts[1])
+    let s = num(parts[2])
+    h * 3600.0 + m * 60.0 + s
+}
+
+fn num(s: str) -> f64 {
+    try { std.num.parse_f64(s)? } catch { _ => 0.0 }
+}
+
+fn parse_dims(tok: str) -> Option<(u64, u64)> {
+    let first = tok.trim().split(" ")[0]
+    let parts = first.split("x")
+    if parts.len() != 2u64 { return .None }
+    let a = try { std.num.parse_u64(parts[0])? } catch { _ => return .None }
+    let b = try { std.num.parse_u64(parts[1])? } catch { _ => return .None }
+    if a >= 16u64 && a <= 16384u64 && b >= 16u64 && b <= 16384u64 { return .Some((a, b)) }
+    .None
+}
+
+/// Parse `ffmpeg -i FILE` stderr into size, rate and duration. `.None` when there is no video stream.
+pub fn parse_probe(stderr: str) -> Option<Probe> {
+    let duration = parse_duration(stderr)
+    let line = loop (ls: Vec<str> = stderr.lines(), i: u64 = 0u64) {
+        if i >= ls.len() { break "" }
+        let l = ls[i].clone()
+        if l.contains("Video:") && l.contains("Stream #") { break l }
+        continue(ls, i + 1u64)
+    }
+    if line.len() == 0u64 { return .None }
+    let w = 0u64
+    let h = 0u64
+    for tok in line.split(",") {
+        if w == 0u64 {
+            let d = parse_dims(tok)
+            if d is .Some((a, b)) {
+                w = a
+                h = b
+            }
+        }
+    }
+    if w == 0u64 { return .None }
+    let r = parse_num_before(line, " tbr") ?? parse_num_before(line, " fps") ?? 0.0
+    if r <= 0.0 { return .None }
+    .Some(Probe { w, h, fps: rate_text(r), fps_f: r, duration })
+}
