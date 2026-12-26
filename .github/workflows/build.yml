@@ -56,7 +56,7 @@ jobs:
         run: |
           Invoke-WebRequest https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.ps1 -OutFile install.ps1
           ./install.ps1 -Version 0.0.23
-          "$HOME\.blood\bin" | Out-File -Append -FilePath $env:GITHUB_PATH
+          "$env:LOCALAPPDATA\Programs\Blood\bin" | Out-File -Append -Encoding utf8 -FilePath $env:GITHUB_PATH
       - run: blood pkg fetch
       - run: blood check
       - run: blood test
