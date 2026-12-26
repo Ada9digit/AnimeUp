@@ -9,22 +9,26 @@ Upscales anime video with Real-ESRGAN (ncnn-vulkan) and FFmpeg. Written in [Bloo
 
 ## Install
 
-Open **Command Prompt** and run:
+### Windows
+
+Open **Command Prompt** (Win+R, type `cmd`) and paste this one line. It makes an `AnimeUp` folder in your user folder, downloads `animeup.exe` and starts it:
 
 ```cmd
-curl.exe -L -o animeup.exe "https://raw.githubusercontent.com/Ada9digit/AnimeUp/main/dist/animeup.exe"
-animeup.exe
+mkdir %USERPROFILE%\AnimeUp & cd /d %USERPROFILE%\AnimeUp & curl.exe -L -O https://raw.githubusercontent.com/Ada9digit/AnimeUp/main/dist/animeup.exe & animeup.exe
 ```
 
-That is all. On the first Start, AnimeUp downloads the Real-ESRGAN ncnn upscaler and FFmpeg next to itself (about 150 MB, once). To update, press **Check version and update now**, or run the first line again.
+On the first Start, AnimeUp downloads the Real-ESRGAN ncnn upscaler and FFmpeg into that same folder (about 150 MB, once). Next time just double-click `animeup.exe` in `%USERPROFILE%\AnimeUp`. Needs Windows 10/11 and a GPU with Vulkan.
 
-**Linux (x64) and macOS (Apple Silicon):**
+### Linux / macOS
 
 ```sh
-curl -L -o animeup "https://raw.githubusercontent.com/Ada9digit/AnimeUp/main/dist/animeup-linux-x86_64"   # macOS: dist/animeup-macos-arm64
+mkdir -p ~/AnimeUp && cd ~/AnimeUp
+curl -L -o animeup https://raw.githubusercontent.com/Ada9digit/AnimeUp/main/dist/animeup-linux-x86_64   # macOS (Apple Silicon): animeup-macos-arm64
 chmod +x animeup && ./animeup
 ```
 
-The upscaler is downloaded on the first Start. FFmpeg with libx264 must be installed by you (`sudo apt install ffmpeg`, `brew install ffmpeg`).
+The upscaler is downloaded on the first Start; install FFmpeg yourself (`brew install ffmpeg` or `sudo apt install ffmpeg`). On Linux the upscaler needs Vulkan drivers. macOS may ask you to allow the downloaded app in System Settings > Privacy & Security.
+
+To update, press **Check version and update now**, or run the install line again.
 
 Build: `blood build` (Blood 0.0.23). Tests: `blood test`. Windows support in Blood and in its `ui` package is experimental.
