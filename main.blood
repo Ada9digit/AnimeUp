@@ -1,15 +1,18 @@
 /// `animeup-blood`: command-line front for the Blood port of AnimeUp's core.
 ///   animeup-blood name FILE [OUTDIR] [SCALE]      destination name (never overwrites)
 ///   animeup-blood probe FILE [FFMPEG]             size, rate, duration and default chunk via ffmpeg -i
+///   animeup-blood run SRC DST SCALE FFMPEG NCNN_DIR WORK [MODEL ENC JOBS GPU TILE]
 namespace animeup
 
-pub const USAGE: str = "usage:\n  animeup-blood name FILE [OUTDIR] [SCALE]\n  animeup-blood probe FILE [FFMPEG]\n"
+pub const USAGE: str = "usage:\n  animeup-blood name FILE [OUTDIR] [SCALE]\n  animeup-blood probe FILE [FFMPEG]\n  animeup-blood run SRC DST SCALE FFMPEG NCNN_DIR WORK [MODEL ENC JOBS GPU TILE]\n"
 
 fn arg_or(a: Vec<str>, i: u64, fallback: str) -> str {
     if i < a.len() { a[i].clone() } else { fallback }
 }
 
 pub fn main() -> u8 {
+    let n = provide { std.sys.Host } { std.os.args().len() }
+    if n == 0u64 { return provide { std.sys.Host, ui.WindowHost } { ui.run("AnimeUp", 640.0, 420.0, initial(), draw, on) } }
     provide { std.sys.Host } { try { run()? } catch { _ => 1u8 } }
 }
 
@@ -48,6 +51,19 @@ fn run() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process }
         }
         std.sys.Stdio.eprintln("no video stream found")
         return 1u8
+    }
+    if a[0] == "run" {
+        // run SRC DST SCALE FFMPEG NCNN_DIR WORK [MODEL ENC JOBS GPU TILE]
+        if a.len() < 7u64 { std.sys.Stdio.write_out(std.bytes.of_str(USAGE))?
+            return 2u8 }
+        let j = Job {
+            src: a[1].clone(), dst: a[2].clone(),
+            scale: try { std.num.parse_u64(a[3].clone())? } catch { _ => 2u64 },
+            ffmpeg: a[4].clone(), ncnn: a[5].clone(), work: a[6].clone(),
+            model: arg_or(a, 7u64, "animevideov3"), enc: arg_or(a, 8u64, "x264"), jobs: arg_or(a, 9u64, "2:2:2"),
+            gpu: arg_or(a, 10u64, "auto"), tile: try { std.num.parse_u64(arg_or(a, 11u64, "0"))? } catch { _ => 0u64 }
+        }
+        return run_job(j)
     }
     std.sys.Stdio.write_out(std.bytes.of_str(USAGE))?
     2u8

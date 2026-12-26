@@ -10,15 +10,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: windows-latest
-            bin: target/release/animeup.exe
-            dist: animeup.exe
           - os: ubuntu-latest
-            bin: target/release/animeup
+            bin: animeup
             dist: animeup-linux-x86_64
           - os: macos-latest
-            bin: target/release/animeup
+            bin: animeup
             dist: animeup-macos-arm64
+          - os: windows-latest
+            bin: animeup.exe
+            dist: animeup.exe
     runs-on: ${{ matrix.os }}
     permissions:
       contents: write
@@ -32,9 +32,7 @@ jobs:
         run: |
           PY=$(command -v python3 || command -v python)
           "$PY" - <<'PYEOF'
-          """Download the repo source as a zip through the API and unpack it into the current folder.
-          (actions/checkout cannot fetch this SHA-256 repo.)"""
-          import os, subprocess, zipfile, shutil, sys
+          import os, subprocess, zipfile, shutil
           repo, sha = os.environ["GITHUB_REPOSITORY"], os.environ["GITHUB_SHA"]
           data = subprocess.run(["gh", "api", f"repos/{repo}/zipball/{sha}"], check=True, capture_output=True).stdout
           open("_src.zip", "wb").write(data)
@@ -45,17 +43,30 @@ jobs:
               shutil.move(os.path.join(top, n), n)
           shutil.rmtree("_dl"); os.remove("_src.zip")
           PYEOF
-      - uses: dtolnay/rust-toolchain@stable
-      - name: Linux build libraries
+      - name: Install Blood (Linux, macOS)
+        if: runner.os != 'Windows'
+        run: |
+          curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh
+          sh install.sh --version 0.0.23
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - name: Install Blood (Windows, experimental)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Invoke-WebRequest https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.ps1 -OutFile install.ps1
+          ./install.ps1 -Version 0.0.23
+          "$HOME\.blood\bin" | Out-File -Append -FilePath $env:GITHUB_PATH
+      - name: Linux libraries for the window
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev libxrandr-dev libxi-dev libgl1-mesa-dev
-      - run: cargo test --release
-      - run: cargo build --release
+        run: sudo apt-get update && sudo apt-get install -y libwayland-dev libxcb1-dev libxkbcommon-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev
+      - run: blood check
+      - run: blood test
+      - run: blood build
       - uses: actions/upload-artifact@v4
         with:
           name: animeup-${{ matrix.os }}
           path: ${{ matrix.bin }}
-      - name: Save binary into repo (dist/)
+      - name: Save binary into repo (dist/), only when the build succeeded
         if: github.ref == 'refs/heads/main'
         run: |
           "$(command -v python3 || command -v python)" .github/scripts/save_binary.py "${{ matrix.bin }}" "${{ matrix.dist }}"

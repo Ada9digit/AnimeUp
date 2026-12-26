@@ -1,0 +1,136 @@
+/// AnimeUp window (Blood `ui`): type or paste a video path, pick the scale, press Start. The job runs in a
+/// separate process of this same program (`animeup run ...`) so the window never freezes; the window reads
+/// the job's progress file twice a second.
+namespace animeup
+
+@derive(Copy, Eq) pub enum Phase { Idle, Running, Done, Failed }
+
+pub enum Msg { Src(str), Scale(u64), Start, Tick, Quit }
+
+pub struct State {
+    src: str = ""
+    scale: u64 = 2
+    phase: Phase = .Idle
+    stage: str = "Ready."
+    done: u64 = 0
+    total: u64 = 0
+    err: str = ""
+    work: str = ""
+    dst: str = ""
+}
+
+fn tmp_dir() -> str needs { std.sys.Env } {
+    let a = std.sys.Env.var("TEMP")
+    if a is .Some(x) { return x }
+    let b = std.sys.Env.var("TMPDIR")
+    if b is .Some(y) { return y }
+    "/tmp"
+}
+
+fn clean_path(p: str) -> str {
+    let t = p.trim()
+    if t.len() >= 2u64 && t.byte(0u64) == 34u8 && t.byte(t.len() - 1u64) == 34u8 { return t[1u64..t.len() - 1u64].clone() }
+    t.clone()
+}
+
+fn pct(s: State) -> f32 {
+    if s.total == 0u64 { 0.0 } else { (s.done.to_f64() / s.total.to_f64()).to_f32() }
+}
+
+pub fn draw(s: State, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let root = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(20.0) })
+    v.col("root", ui.Box { h: .Fill, gap: 12.0, style: root }) { mut v =>
+        v.text("title", "AnimeUp - upscale anime video with Real-ESRGAN", ui.StyleId.none())
+        v.field("src", "Video file (paste the path)", s.src.clone(), ui.FieldSpec {}) { move next => Msg.Src(next) }
+        v.row("scale", ui.Box { gap: 8.0 }) { mut v =>
+            v.text("sl", "Scale", ui.StyleId.none())
+            v.button("x2", "x2", Msg.Scale(2u64))
+            v.button("x3", "x3", Msg.Scale(3u64))
+            v.button("x4", "x4", Msg.Scale(4u64))
+            v.text("sv", "selected: x${s.scale}", ui.StyleId.none())
+        }
+        if s.phase == .Running {
+            v.text("busy", "Working... ${s.done} / ${s.total} frames", ui.StyleId.none())
+        } else {
+            v.button("start", "Start", Msg.Start)
+        }
+        v.text("stage", s.stage.clone(), ui.StyleId.none())
+        if s.phase == .Running {
+            v.text("pct", "${(pct(s) * 100.0).to_u64()} %", ui.StyleId.none())
+        }
+        if s.err.len() > 0u64 { v.text("err", s.err.clone(), ui.StyleId.none()) }
+        v.button("quit", "Close", Msg.Quit)
+    }
+}
+
+pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    match msg {
+        .Src(x) => s.src = clean_path(x)
+        .Scale(n) => s.scale = n
+        .Start => {
+            if s.phase != .Running && s.src.len() > 0u64 {
+                s.phase = .Running
+                s.err = ""
+                s.stage = "Starting..."
+                launch(mut s)
+                cmds.send(Msg.Tick)
+            }
+        }
+        .Tick => {
+            read_progress(mut s)
+            if s.phase == .Running { cmds.after(std.time.millis(500), Msg.Tick) }
+        }
+        .Quit => cmds.push(ui.Effect.Quit)
+    }
+    move cmds
+}
+
+pub fn initial() -> State { State {} }
+
+fn find_ffmpeg(dir: str) -> str needs { std.sys.Env, std.sys.Fs } {
+    let exe = if tmp_is_windows() { "ffmpeg.exe" } else { "ffmpeg" }
+    let near = std.path.join(dir, exe)
+    if try { std.sys.Fs.exists(near)? } catch { _ => false } { near } else { "ffmpeg" }
+}
+
+fn tmp_is_windows() -> bool needs { std.sys.Env } {
+    let v = std.sys.Env.var("OS")
+    v is .Some(x) && x == "Windows_NT"
+}
+
+/// Start the job as a separate process of this program (`animeup run ...`).
+fn launch(mut s: State) needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let me = try { std.sys.Process.self_path()? } catch { _ => { s.phase = .Failed
+        s.err = "cannot find this program"
+        return } }
+    let dir = parent_dir(me)
+    s.dst = unique_dst(s.src.clone(), "", s.scale, [])
+    s.work = std.path.join(tmp_dir(), "animeup_work_${std.sys.Process.pid()}")
+    try { std.sys.Fs.make_dir_all(s.work.clone())? } catch { _ => () }
+    let c = std.sys.command(me)
+    for a in ["run", s.src.clone(), s.dst.clone(), "${s.scale}", find_ffmpeg(dir.clone()), std.path.join(dir.clone(), "ncnn"), s.work.clone()] { std.sys.arg(mut c, a) }
+    let child = try { std.sys.spawn_io(c, std.sys.SpawnOptions { stdin: std.sys.StdinMode.Null, stdout: std.sys.Stream.Null, stderr: std.sys.Stream.Null, own_group: false, reset_sigpipe: true, detached: true })? } catch { _ => { s.phase = .Failed
+        s.err = "cannot start the job"
+        return } }
+    match std.sys.IoChild.detach(move child) {
+        std.Result.Ok { value } => ()
+        std.Result.Err { error: std.sys.IoDetachError { child: leftover, error } } => {
+            std.sys.IoChild.abort(move leftover)
+            s.phase = .Failed
+            s.err = "cannot start the job"
+        }
+    }
+}
+
+fn read_progress(mut s: State) needs { std.sys.Fs } {
+    let t = try { std.sys.Fs.read_text(std.path.join(s.work.clone(), "progress.txt"))? } catch { _ => return }
+    let l = t.split("\n")
+    if l.len() < 4u64 { return }
+    s.stage = l[0].clone()
+    s.done = try { std.num.parse_u64(l[1].clone())? } catch { _ => 0u64 }
+    s.total = try { std.num.parse_u64(l[2].clone())? } catch { _ => 0u64 }
+    s.err = l[3].clone()
+    if l[0] == "Done" { s.phase = .Done }
+    if l[0] == "Failed" { s.phase = .Failed }
+}
