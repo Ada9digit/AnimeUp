@@ -29,7 +29,20 @@ struct Tools {
     encoders: Vec<&'static str>,
 }
 
+/// State of the in-app update check.
+#[derive(Clone, Debug)]
+enum Upd {
+    Idle,
+    Checking,
+    Msg(String),
+    Offer { source: String, sha256: String },
+    Installing,
+    Installed,
+    Failed(String),
+}
+
 struct App {
+    upd: Arc<Mutex<Upd>>,
     queue: Arc<Mutex<Vec<Item>>>,
     prog: Arc<Progress>,
     running: Arc<AtomicBool>,
@@ -63,6 +76,7 @@ impl App {
         let tools = Arc::new(Mutex::new(Tools::default()));
         check_tools(&tools, ctx);
         App {
+            upd: Arc::new(Mutex::new(Upd::Idle)),
             queue: Arc::new(Mutex::new(vec![])),
             prog: Progress::new(),
             running: Arc::new(AtomicBool::new(false)),
@@ -91,6 +105,32 @@ impl App {
             }
         }
         self.note = if added == 0 { "No new videos found in that selection.".into() } else { format!("{added} video(s) added.") };
+    }
+
+    fn check_update(&self, ctx: &egui::Context) {
+        *self.upd.lock().unwrap() = Upd::Checking;
+        let (st, ctx) = (self.upd.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            *st.lock().unwrap() = match updater::check() {
+                Ok(updater::Check::Newer { source, sha256 }) => Upd::Offer { source, sha256 },
+                Ok(updater::Check::Current) => Upd::Msg("You have the latest version.".into()),
+                Ok(updater::Check::DevBuild) => Upd::Msg("Not a published build; cannot compare.".into()),
+                Err(e) => Upd::Failed(e),
+            };
+            ctx.request_repaint();
+        });
+    }
+
+    fn install_update(&self, ctx: &egui::Context, sha256: String) {
+        *self.upd.lock().unwrap() = Upd::Installing;
+        let (st, ctx) = (self.upd.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            *st.lock().unwrap() = match updater::install(&sha256) {
+                Ok(()) => Upd::Installed,
+                Err(e) => Upd::Failed(e),
+            };
+            ctx.request_repaint();
+        });
     }
 
     fn start(&mut self, ctx: &egui::Context) {
@@ -153,14 +193,6 @@ fn pick_folder() -> Option<PathBuf> {
 }
 
 /// Open a web address in the default browser (the page is only opened, nothing is downloaded).
-fn open_url(url: &str) {
-    #[cfg(windows)]
-    let _ = std::process::Command::new("rundll32").args(["url.dll,FileProtocolHandler", url]).spawn();
-    #[cfg(target_os = "macos")]
-    let _ = std::process::Command::new("open").arg(url).spawn();
-    #[cfg(all(not(windows), not(target_os = "macos")))]
-    let _ = std::process::Command::new("xdg-open").arg(url).spawn();
-}
 
 fn open_folder(p: &Path) {
     #[cfg(windows)]
@@ -386,8 +418,48 @@ impl eframe::App for App {
                     }
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.small_button("Check for updates").on_hover_text(REPO_URL).clicked() {
-                        open_url(REPO_URL);
+                    let state = self.upd.lock().unwrap().clone();
+                    let busy = self.running.load(Ordering::SeqCst);
+                    match state {
+                        Upd::Idle => {
+                            if ui.small_button("Check for updates").on_hover_text(REPO_URL).clicked() {
+                                self.check_update(ctx);
+                            }
+                        }
+                        Upd::Checking => {
+                            ui.weak("Checking...");
+                        }
+                        Upd::Msg(t) => {
+                            if ui.small_button("Check again").clicked() {
+                                self.check_update(ctx);
+                            }
+                            ui.weak(t);
+                        }
+                        Upd::Offer { source, sha256 } => {
+                            let b = ui.add_enabled(!busy, egui::Button::new("Install update").small());
+                            if busy {
+                                b.on_hover_text("Finish or cancel the running jobs first");
+                            } else if b.clicked() {
+                                self.install_update(ctx, sha256);
+                            }
+                            ui.label(format!("Update available ({})", &source[..source.len().min(7)]));
+                        }
+                        Upd::Installing => {
+                            ui.weak("Installing...");
+                        }
+                        Upd::Installed => {
+                            if ui.small_button("Restart now").clicked() {
+                                updater::relaunch();
+                                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                            }
+                            ui.label("Updated.");
+                        }
+                        Upd::Failed(e) => {
+                            if ui.small_button("Try again").clicked() {
+                                self.check_update(ctx);
+                            }
+                            ui.colored_label(egui::Color32::from_rgb(230, 90, 70), e);
+                        }
                     }
                     ui.weak(format!("AnimeUp {}", version_text()));
                 });
@@ -397,6 +469,7 @@ impl eframe::App for App {
 }
 
 pub fn run() {
+    updater::cleanup_old();
     #[cfg(windows)]
     unsafe {
         // Started by double click: drop the console window so only the app window shows.

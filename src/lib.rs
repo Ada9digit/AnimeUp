@@ -1,5 +1,6 @@
-//! animeup: front end for Real-ESRGAN (ncnn-vulkan) + FFmpeg. Pure Rust, std + png only.
+//! animeup: front end for Real-ESRGAN (ncnn-vulkan) + FFmpeg. Pure Rust (std, png, sha2).
 //! Pipeline: ffmpeg decode (CFR rawvideo pipe) -> PNG chunk -> ncnn (GPU) -> parallel PNG decode -> ffmpeg encode -> mux audio.
+pub mod updater;
 use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{BufReader, BufWriter, Read, Write};

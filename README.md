@@ -2,6 +2,10 @@
 
 AnimeUp: anime video upscaler for Windows, Linux and macOS (360p → 1080p). Rust GUI and batch front end for Real-ESRGAN-ncnn-vulkan and ffmpeg.
 
+![AnimeUp window](docs/ui.png)
+
+*The window on Linux. Pick videos, choose 2x, 3x or 4x (360p x3 = 1080p), choose a model and encoder, press Start.*
+
 ## Install (Windows, Command Prompt)
 
 Open **Command Prompt** (Win+R, type `cmd`) and paste this whole line. It makes an `AnimeUp` folder, downloads `animeup.exe` and the helper scripts, then downloads the upscaler and FFmpeg:
@@ -28,8 +32,8 @@ Status: built on all three systems by CI. Only the Windows version has been run 
 ## Check version and update
 
 - **Version:** the window shows `AnimeUp <version> (<build>)` at the bottom right; `animeup --version` prints the same. The build is the first 7 characters of the commit CI built it from.
-- **Check for updates:** the button next to the version opens this repository. AnimeUp does not check the internet by itself. Compare your build with the newest commit that touched `dist/`.
-- **Update:** run the install command again (Windows: the Command Prompt line; Linux/macOS: the `curl` lines) or replace `animeup.exe` by hand. The upscaler (`ncnn`), ffmpeg and your settings (`animeup.cfg`) stay.
+- **Check for updates:** the button at the bottom right asks GitHub whether a newer build is published. If there is one, it asks you; **Install update** downloads it, checks its SHA-256 against the published checksum, swaps the program file and offers **Restart now**. It only checks when you click. Install is blocked while a job is running. Needs `curl` (built into Windows 10/11 and macOS; install it on Linux if missing) and a program folder you can write to. Builds are not code-signed, so you trust this repository as the source.
+- **Update by hand:** run the install command again (Windows: the Command Prompt line; Linux/macOS: the `curl` lines) or replace `animeup.exe` by hand. The upscaler (`ncnn`), ffmpeg and your settings (`animeup.cfg`) stay.
 
 ## Build yourself
 

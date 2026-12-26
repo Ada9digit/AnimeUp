@@ -14,6 +14,7 @@ path = "src/main.rs"
 
 [dependencies]
 png = "0.18"
+sha2 = "0.10"
 eframe = { version = "0.31", default-features = false, features = ["glow", "default_fonts", "wayland", "x11"] }
 
 
