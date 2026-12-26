@@ -70,19 +70,34 @@ jobs:
         run: |
           curl -fsSL -o rcedit.exe https://github.com/electron/rcedit/releases/download/v2.0.0/rcedit-x64.exe
           ./rcedit.exe animeup.exe --set-icon assets/icon.ico --set-version-string FileDescription "AnimeUp" --set-version-string ProductName "AnimeUp"
-      - name: Windows - list the icon resources in animeup.exe (diagnostic)
+      - name: Windows - window title-bar icon (group icon with id 1, which the window loads)
         if: runner.os == 'Windows'
         continue-on-error: true
         run: |
           PY="$(command -v python3 || command -v python)"
           "$PY" -m pip install -q pefile
           "$PY" - <<'PYEOF'
-          import pefile
+          import ctypes, pefile
           pe = pefile.PE("animeup.exe")
+          grp = None
           for e in pe.DIRECTORY_ENTRY_RESOURCE.entries:
-              if e.id in (3, 14):
-                  for n in e.directory.entries:
-                      print("TYPE", "RT_ICON" if e.id == 3 else "RT_GROUP_ICON", "id", n.id, "name", n.name, "langs", [l.id for l in n.directory.entries])
+              if e.id == 14:
+                  n = e.directory.entries[0]
+                  print("group icon id", n.id)
+                  l = n.directory.entries[0]
+                  d = l.data.struct
+                  grp = pe.get_data(d.OffsetToData, d.Size)
+          pe.close()
+          assert grp, "no group icon found"
+          k = ctypes.windll.kernel32
+          k.BeginUpdateResourceW.restype = ctypes.c_void_p
+          k.UpdateResourceW.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_ushort, ctypes.c_char_p, ctypes.c_ulong]
+          h = k.BeginUpdateResourceW("animeup.exe", False)
+          assert h, "BeginUpdateResource failed"
+          ok = k.UpdateResourceW(h, 14, 1, 1033, grp, len(grp))
+          assert ok, "UpdateResource failed"
+          assert k.EndUpdateResourceW(ctypes.c_void_p(h), False), "EndUpdateResource failed"
+          print("group icon id 1 written", len(grp), "bytes")
           PYEOF
       - name: Windows - no console window behind the app (PE subsystem GUI)
         if: runner.os == 'Windows'
