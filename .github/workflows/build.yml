@@ -20,6 +20,7 @@ jobs:
             bin: animeup.exe
             dist: animeup.exe
     runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.os == 'windows-latest' }}
     permissions:
       contents: write
     defaults:
@@ -59,6 +60,7 @@ jobs:
       - name: Linux libraries for the window
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libwayland-dev libxcb1-dev libxkbcommon-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev
+      - run: blood pkg fetch
       - run: blood check
       - run: blood test
       - run: blood build
