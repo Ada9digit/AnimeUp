@@ -42,7 +42,7 @@ pub fn parse_info(text: &str) -> Option<(String, String)> {
     };
     let (src, hash) = (get("source")?, get("sha256")?);
     let hex = |s: &str, n: usize| s.len() == n && s.bytes().all(|b| b.is_ascii_hexdigit());
-    (hex(&src, 40) && hex(&hash, 64)).then(|| (src.to_lowercase(), hash.to_lowercase()))
+    ((hex(&src, 40) || hex(&src, 64)) && hex(&hash, 64)).then(|| (src.to_lowercase(), hash.to_lowercase()))
 }
 
 pub fn decide(mine: Option<&str>, published_source: &str, sha256: &str) -> Check {
@@ -173,6 +173,8 @@ mod tests {
         assert_eq!(parse_info("source=abc\nsha256=def"), None);
         assert_eq!(parse_info(""), None);
         assert_eq!(parse_info(&format!("source={S}")), None);
+        let long = format!("{S}{}", "89abcdef0123456789abcdef"); // 64 hex: SHA-256 repository
+        assert_eq!(parse_info(&format!("source={long}\nsha256={H}")), Some((long, H.into())));
     }
 
     #[test]
