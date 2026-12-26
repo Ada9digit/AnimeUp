@@ -12,7 +12,7 @@ fn arg_or(a: Vec<str>, i: u64, fallback: str) -> str {
 
 pub fn main() -> u8 {
     let n = provide { std.sys.Host } { std.os.args().len() }
-    if n == 0u64 { return provide { std.sys.Host, ui.WindowHost } { ui.run("AnimeUp", 640.0, 420.0, initial(), draw, on) } }
+    if n == 0u64 { return provide { std.sys.Host, ui.WindowHost } { ui.run("AnimeUp", 640.0, 640.0, initial(), draw, on) } }
     provide { std.sys.Host } { try { run()? } catch { _ => 1u8 } }
 }
 

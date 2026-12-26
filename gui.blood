@@ -39,46 +39,82 @@ fn pct(s: State) -> f32 {
     if s.total == 0u64 { 0.0 } else { (s.done.to_f64() / s.total.to_f64()).to_f32() }
 }
 
+fn rgb(c: u32) -> ui.Color { ui.Color.from_rgb(c, 1.0) }
+
+const TRACK_W: f32 = 556.0
+
+fn chip(mut v: ui.View<Msg>, key: str, label: str, on_: bool, move msg: Msg) {
+    let st = if on_ {
+        v.style(ui.Style { bg: .Some(rgb(0x6d5efcu32)), hover_bg: .Some(rgb(0x7f72ffu32)), radius: 8.0, pad: ui.Insets.xy(14.0, 8.0), color: .Some(rgb(0xffffffu32)), font: ui.Font.sized(13.0, 0) })
+    } else {
+        v.style(ui.Style { bg: .Some(rgb(0x23232au32)), hover_bg: .Some(rgb(0x2e2e38u32)), radius: 8.0, pad: ui.Insets.xy(14.0, 8.0), color: .Some(rgb(0xc9c9d3u32)), font: ui.Font.sized(13.0, 0) })
+    }
+    v.button_styled(key, label, st, msg)
+}
+
+fn label(mut v: ui.View<Msg>, key: str, text: str, size: f32, c: u32) {
+    let st = v.style(ui.Style { color: .Some(rgb(c)), font: ui.Font.sized(size, 0) })
+    v.text(key, text, st)
+}
+
 pub fn draw(s: State, mut v: ui.View<Msg>) {
-    let t = ui.Theme.dark()
-    let root = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(20.0) })
-    v.col("root", ui.Box { h: .Fill, gap: 12.0, style: root }) { mut v =>
-        v.text("title", "AnimeUp - upscale anime video with Real-ESRGAN", ui.StyleId.none())
-        v.field("src", "Video file or folder (paste the path)", s.src.clone(), ui.FieldSpec {}) { move next => Msg.Src(next) }
-        v.row("scale", ui.Box { gap: 8.0 }) { mut v =>
-            v.text("sl", "Scale", ui.StyleId.none())
-            v.button("x2", "x2", Msg.Scale(2u64))
-            v.button("x3", "x3", Msg.Scale(3u64))
-            v.button("x4", "x4", Msg.Scale(4u64))
-            v.text("sv", "selected: x${s.scale}", ui.StyleId.none())
+    let page = v.style(ui.Style { bg: .Some(rgb(0x0f0f13u32)), pad: ui.Insets.all(24.0) })
+    let card = v.style(ui.Style { bg: .Some(rgb(0x17171du32)), radius: 14.0, border_w: 1.0, border: .Some(rgb(0x2a2a33u32)), pad: ui.Insets.all(16.0) })
+    let fieldst = v.style(ui.Style { bg: .Some(rgb(0x0f0f13u32)), radius: 8.0, border_w: 1.0, border: .Some(rgb(0x34343fu32)), color: .Some(rgb(0xf4f4f5u32)), pad: ui.Insets.xy(12.0, 8.0), font: ui.Font.sized(14.0, 0) })
+    let busy = s.phase == .Running
+    v.col("root", ui.Box { h: .Fill, gap: 16.0, style: page }) { mut v =>
+        v.col("head", ui.Box { gap: 2.0 }) { mut v =>
+            label(mut v, "title", "AnimeUp", 26.0, 0xf4f4f5u32)
+            label(mut v, "sub", "Upscale anime video with Real-ESRGAN, right on your GPU", 13.0, 0x8b8b99u32)
         }
-        v.row("enc", ui.Box { gap: 8.0 }) { mut v =>
-            v.text("el", "Encoder", ui.StyleId.none())
-            v.button("e1", "x264", Msg.Enc("x264"))
-            v.button("e2", "NVIDIA", Msg.Enc("nvenc"))
-            v.button("e3", "Intel", Msg.Enc("qsv"))
-            v.button("e4", "AMD", Msg.Enc("amf"))
-            v.button("e5", "Apple", Msg.Enc("videotoolbox"))
-            v.text("ev", "selected: ${s.enc}", ui.StyleId.none())
+        v.col("c1", ui.Box { gap: 8.0, style: card }) { mut v =>
+            label(mut v, "l1", "VIDEO OR FOLDER", 11.0, 0x8b8b99u32)
+            v.field("src", "Paste a video file or folder path", s.src.clone(), ui.FieldSpec { style: fieldst, h: .Fixed(40.0) }) { move next => Msg.Src(next) }
         }
-        v.row("model", ui.Box { gap: 8.0 }) { mut v =>
-            v.text("ml", "Model", ui.StyleId.none())
-            v.button("m1", "Anime video v3", Msg.Model("animevideov3"))
-            v.button("m2", "x4plus anime", Msg.Model("x4plus-anime"))
-            v.text("mv", "selected: ${s.model}", ui.StyleId.none())
+        v.col("c2", ui.Box { gap: 12.0, style: card }) { mut v =>
+            v.row("scale", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                v.col("ls", ui.Box { w: .Fixed(80.0) }) { mut v => label(mut v, "t", "Scale", 13.0, 0xa1a1aau32) }
+                chip(mut v, "x2", "x2", s.scale == 2u64, move Msg.Scale(2u64))
+                chip(mut v, "x3", "x3", s.scale == 3u64, move Msg.Scale(3u64))
+                chip(mut v, "x4", "x4", s.scale == 4u64, move Msg.Scale(4u64))
+            }
+            v.row("enc", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                v.col("le", ui.Box { w: .Fixed(80.0) }) { mut v => label(mut v, "t", "Encoder", 13.0, 0xa1a1aau32) }
+                chip(mut v, "e1", "x264", s.enc == "x264", move Msg.Enc("x264"))
+                chip(mut v, "e2", "NVIDIA", s.enc == "nvenc", move Msg.Enc("nvenc"))
+                chip(mut v, "e3", "Intel", s.enc == "qsv", move Msg.Enc("qsv"))
+                chip(mut v, "e4", "AMD", s.enc == "amf", move Msg.Enc("amf"))
+                chip(mut v, "e5", "Apple", s.enc == "videotoolbox", move Msg.Enc("videotoolbox"))
+            }
+            v.row("model", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                v.col("lm", ui.Box { w: .Fixed(80.0) }) { mut v => label(mut v, "t", "Model", 13.0, 0xa1a1aau32) }
+                chip(mut v, "m1", "Anime video v3", s.model == "animevideov3", move Msg.Model("animevideov3"))
+                chip(mut v, "m2", "x4plus anime", s.model == "x4plus-anime", move Msg.Model("x4plus-anime"))
+            }
         }
-        if s.phase == .Running {
-            v.text("busy", "Working... ${s.done} / ${s.total} frames", ui.StyleId.none())
+        if busy {
+            let track = v.style(ui.Style { bg: .Some(rgb(0x23232au32)), radius: 5.0 })
+            let fill = v.style(ui.Style { bg: .Some(rgb(0x6d5efcu32)), radius: 5.0 })
+            v.col("prog", ui.Box { gap: 10.0, style: card }) { mut v =>
+                label(mut v, "stage", s.stage.clone(), 13.0, 0xe4e4e7u32)
+                v.row("track", ui.Box { w: .Fixed(TRACK_W), h: .Fixed(10.0), style: track }) { mut v =>
+                    v.spacer("fill", .Fixed(TRACK_W * pct(s)), .Fixed(10.0))
+                }
+                label(mut v, "pct", "${(pct(s) * 100.0).to_u64()} %  -  ${s.done} of ${s.total} frames", 12.0, 0x8b8b99u32)
+            }
         } else {
-            v.button("start", "Start", Msg.Start)
+            let go = v.style(ui.Style { bg: .Some(rgb(0x6d5efcu32)), hover_bg: .Some(rgb(0x7f72ffu32)), radius: 12.0, color: .Some(rgb(0xffffffu32)), font: ui.Font.sized(16.0, 0), text_align: .Some(ui.TextAlign.Center) })
+            v.button_box("start", "Start", .Fill, .Fixed(48.0), go, Msg.Start)
+            let tone = if s.phase == .Failed { 0xff7a7au32 } else if s.phase == .Done { 0x6ee7a8u32 } else { 0x8b8b99u32 }
+            label(mut v, "stage", s.stage.clone(), 13.0, tone)
         }
-        v.text("stage", s.stage.clone(), ui.StyleId.none())
-        if s.phase == .Running {
-            v.text("pct", "${(pct(s) * 100.0).to_u64()} %", ui.StyleId.none())
+        if s.err.len() > 0u64 { label(mut v, "err", s.err.clone(), 12.0, 0xff7a7au32) }
+        v.spacer("push", .Fill, .Fill)
+        v.row("foot", ui.Box { gap: 8.0, justify: .SpaceBetween }) { mut v =>
+            let ghost = v.style(ui.Style { bg: .Some(rgb(0x17171du32)), hover_bg: .Some(rgb(0x23232au32)), radius: 8.0, pad: ui.Insets.xy(12.0, 8.0), color: .Some(rgb(0xa1a1aau32)), font: ui.Font.sized(12.0, 0) })
+            if !busy { v.button_styled("upd", "Check version and update now", ghost, Msg.Update) } else { v.spacer("sp", .Hug, .Hug) }
+            v.button_styled("quit", "Close", ghost, Msg.Quit)
         }
-        if s.err.len() > 0u64 { v.text("err", s.err.clone(), ui.StyleId.none()) }
-        if s.phase != .Running { v.button("upd", "Check version and update now", Msg.Update) }
-        v.button("quit", "Close", Msg.Quit)
     }
 }
 
