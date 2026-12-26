@@ -13,23 +13,18 @@ Open **Command Prompt** and run:
 
 ```cmd
 curl.exe -L -o animeup.exe "https://raw.githubusercontent.com/Ada9digit/AnimeUp/main/dist/animeup.exe"
-curl.exe -L -O "https://raw.githubusercontent.com/Ada9digit/AnimeUp/main/setup.cmd" -O "https://raw.githubusercontent.com/Ada9digit/AnimeUp/main/get_ffmpeg.cmd"
-setup.cmd
 animeup.exe
 ```
 
-`setup.cmd` downloads the Real-ESRGAN ncnn upscaler and FFmpeg next to the program (once). To update, use the **Check version and update now** button, or run the first line again.
+That is all. On the first Start, AnimeUp downloads the Real-ESRGAN ncnn upscaler and FFmpeg next to itself (about 150 MB, once). To update, press **Check version and update now**, or run the first line again.
 
 **Linux (x64) and macOS (Apple Silicon):**
 
 ```sh
 curl -L -o animeup "https://raw.githubusercontent.com/Ada9digit/AnimeUp/main/dist/animeup-linux-x86_64"   # macOS: dist/animeup-macos-arm64
-curl -L -O "https://raw.githubusercontent.com/Ada9digit/AnimeUp/main/setup.sh"
-chmod +x animeup && sh setup.sh && ./animeup
+chmod +x animeup && ./animeup
 ```
 
-To build it yourself instead: install [Blood](https://github.com/anomalyco/blood) 0.0.23 (on Windows also LLVM and the Visual Studio C++ Build Tools), then `blood pkg fetch` and `blood build`.
-
-Needs `ffmpeg` (next to the program or on PATH) and `ncnn/realesrgan-ncnn-vulkan` with its `models` folder (`setup.cmd` on Windows, `./setup.sh` elsewhere; `get_ffmpeg.cmd` fetches ffmpeg).
+The upscaler is downloaded on the first Start. FFmpeg with libx264 must be installed by you (`sudo apt install ffmpeg`, `brew install ffmpeg`).
 
 Build: `blood build` (Blood 0.0.23). Tests: `blood test`. Windows support in Blood and in its `ui` package is experimental.

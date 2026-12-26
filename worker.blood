@@ -154,6 +154,9 @@ pub fn collect_videos(path: str, depth: u64, mut out: Vec<str>) needs { std.sys.
 /// Process every video found under `input`, one after another. Finishes with stage Done (or Failed listing what went wrong).
 pub fn run_queue(input: str, base: Job) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
     try { std.sys.Fs.make_dir_all(base.work.clone())? } catch { _ => return 1u8 }
+    let missing = ensure_tools(base.clone())
+    if missing.len() > 0u64 { report(base.work.clone(), "Failed", 0u64, 0u64, missing)
+        return 1u8 }
     let files: Vec<str> = []
     collect_videos(input, 0u64, mut files)
     if files.len() == 0u64 { report(base.work.clone(), "Failed", 0u64, 0u64, "No video found there.")
@@ -176,8 +179,90 @@ pub fn run_queue(input: str, base: Job) -> u8 needs { std.sys.Env, std.sys.Fs, s
         continue(i + 1u64, if r == 0u8 { ok + 1u64 } else { ok })
     }
     let msg = errs.to_str() ?? ""
-    if msg.len() > 0u64 { report(base.work.clone(), "Failed", ok, files.len(), "${ok} of ${files.len()} done. ${msg}See the progress lines above for the reason of the last failure.")
+    if msg.len() > 0u64 { report(base.work.clone(), "Failed", ok, files.len(), "${ok} of ${files.len()} done. ${msg}")
         return 1u8 }
     report(base.work.clone(), "Done", ok, files.len(), "")
     0u8
+}
+
+fn find_file(dir: str, name: str, depth: u64) -> Option<str> needs { std.sys.Fs } {
+    if depth > 5u64 { return .None }
+    let l = try { std.sys.Fs.list(dir.clone())? } catch { _ => return .None }
+    for e in l {
+        let p = std.path.join(dir.clone(), e.name.clone())
+        if e.kind == std.sys.FileKind.File && e.name == name { return .Some(p) }
+        if e.kind == std.sys.FileKind.Dir {
+            let r = find_file(p, name.clone(), depth + 1u64)
+            if r is .Some(x) { return .Some(x) }
+        }
+    }
+    .None
+}
+
+fn download_unpack(url: str, work: str, tag: str) -> Option<str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let zip = std.path.join(work.clone(), "${tag}.zip")
+    let out = std.path.join(work.clone(), "dl_${tag}")
+    remove_tree(out.clone())
+    try { std.sys.Fs.make_dir_all(out.clone())? } catch { _ => return .None }
+    let c = std.sys.command(if is_windows() { "curl.exe" } else { "curl" })
+    for a in ["-fsSL", "--max-time", "1800", "-o", zip.clone(), url.clone()] { std.sys.arg(mut c, a) }
+    if !sh(c) { return .None }
+    let x = if is_windows() { std.sys.command("tar") } else { std.sys.command("unzip") }
+    if is_windows() { for a in ["-xf", zip.clone(), "-C", out.clone()] { std.sys.arg(mut x, a) } }
+    else { for a in ["-q", "-o", zip.clone(), "-d", out.clone()] { std.sys.arg(mut x, a) } }
+    if !sh(x) { return .None }
+    .Some(out)
+}
+
+fn copy_tree(from: str, to: str) needs { std.sys.Env, std.sys.Process } {
+    if is_windows() {
+        let c = std.sys.command("xcopy")
+        for a in [from.clone(), to.clone(), "/E", "/I", "/Y", "/Q"] { std.sys.arg(mut c, a) }
+        let _ = sh(c)
+    } else {
+        let c = std.sys.command("cp")
+        for a in ["-R", std.path.join(from.clone(), "."), to.clone()] { std.sys.arg(mut c, a) }
+        let _ = sh(c)
+    }
+}
+
+/// First start: fetch the upscaler (and, on Windows, FFmpeg) next to the program when they are missing.
+/// Returns an error text, or "" when everything is in place.
+pub fn ensure_tools(base: Job) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let exe = if is_windows() { "realesrgan-ncnn-vulkan.exe" } else { "realesrgan-ncnn-vulkan" }
+    let have = try { std.sys.Fs.exists(std.path.join(base.ncnn.clone(), exe))? } catch { _ => false }
+    if !have {
+        report(base.work.clone(), "Downloading the upscaler (about 45 MB, once)...", 0u64, 0u64, "")
+        let uname = std.sys.command("uname")
+        std.sys.arg(mut uname, "-s")
+        let mac = if is_windows() { false } else { (try { std.sys.Process.run_status(uname)? } catch { _ => return "Could not detect the system." }).stdout.starts_with("Darwin") }
+        let flavor = if is_windows() { "windows" } else if mac { "macos" } else { "ubuntu" }
+        let dir = match download_unpack("https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesrgan-ncnn-vulkan-20220424-${flavor}.zip", base.work.clone(), "ncnn") {
+            .Some(d) => d
+            .None => return "Could not download the upscaler. Check your internet connection."
+        }
+        let bin = match find_file(dir, exe, 0u64) { .Some(p) => p, .None => return "The upscaler download did not contain ${exe}." }
+        try { std.sys.Fs.make_dir_all(base.ncnn.clone())? } catch { _ => return "Cannot create the ncnn folder." }
+        copy_tree(parent_dir(bin), base.ncnn.clone())
+        if !is_windows() {
+            let m = std.sys.command("chmod")
+            for a in ["+x", std.path.join(base.ncnn.clone(), exe)] { std.sys.arg(mut m, a) }
+            let _ = sh(m)
+        }
+        remove_tree(std.path.join(base.work.clone(), "dl_ncnn"))
+    }
+    if is_windows() && base.ffmpeg.ends_with("ffmpeg.exe") {
+        let have_ff = try { std.sys.Fs.exists(base.ffmpeg.clone())? } catch { _ => false }
+        if !have_ff {
+            report(base.work.clone(), "Downloading FFmpeg (about 100 MB, once)...", 0u64, 0u64, "")
+            let dir = match download_unpack("https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip", base.work.clone(), "ffmpeg") {
+                .Some(d) => d
+                .None => return "Could not download FFmpeg. Check your internet connection."
+            }
+            let f = match find_file(dir, "ffmpeg.exe", 0u64) { .Some(p) => p, .None => return "The FFmpeg download did not contain ffmpeg.exe." }
+            copy_tree(parent_dir(f.clone()), parent_dir(base.ffmpeg.clone()))
+            remove_tree(std.path.join(base.work.clone(), "dl_ffmpeg"))
+        }
+    }
+    ""
 }

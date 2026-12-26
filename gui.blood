@@ -120,7 +120,7 @@ pub fn initial() -> State { State {} }
 fn find_ffmpeg(dir: str) -> str needs { std.sys.Env, std.sys.Fs } {
     let exe = if tmp_is_windows() { "ffmpeg.exe" } else { "ffmpeg" }
     let near = std.path.join(dir, exe)
-    if try { std.sys.Fs.exists(near)? } catch { _ => false } { near } else { "ffmpeg" }
+    if tmp_is_windows() || (try { std.sys.Fs.exists(near.clone())? } catch { _ => false }) { near } else { "ffmpeg" }
 }
 
 fn tmp_is_windows() -> bool needs { std.sys.Env } {
