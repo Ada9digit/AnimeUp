@@ -419,8 +419,11 @@ fn read_items(mut s: State) needs { std.sys.Fs } {
     }
     s.names = names
     s.marks = marks
-    for i in s.thumbs.len()..s.names.len() {
-        let raw = try { std.sys.Fs.read(std.path.join(s.work.clone(), "thumb_${i}.raw"))? } catch { _ => [] }
-        s.thumbs.push(raw)
+    for i in s.thumbs.len()..s.names.len() { s.thumbs.push([]) }
+    for i in 0..s.names.len() {
+        if s.thumbs[i].len() == 0u64 {
+            let raw = try { std.sys.Fs.read(std.path.join(s.work.clone(), "thumb_${i}.raw"))? } catch { _ => [] }
+            if raw.len() == 216u64 { s.thumbs[i] = raw }
+        }
     }
 }
