@@ -70,6 +70,23 @@ jobs:
         run: |
           curl -fsSL -o rcedit.exe https://github.com/electron/rcedit/releases/download/v2.0.0/rcedit-x64.exe
           ./rcedit.exe animeup.exe --set-icon assets/icon.ico --set-version-string FileDescription "AnimeUp" --set-version-string ProductName "AnimeUp"
+      - name: Windows - no console window behind the app (PE subsystem GUI)
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        run: |
+          "$(command -v python3 || command -v python)" - <<'PYEOF'
+          import struct
+          f = open("animeup.exe", "r+b")
+          f.seek(0x3C); pe = struct.unpack("<I", f.read(4))[0]
+          f.seek(pe); assert f.read(4) == b"PE\0\0"
+          off = pe + 24 + 68  # optional header: Subsystem
+          f.seek(off); cur = struct.unpack("<H", f.read(2))[0]
+          print("subsystem was", cur)
+          if cur == 3:
+              f.seek(off); f.write(struct.pack("<H", 2))
+              print("subsystem set to 2 (GUI)")
+          f.close()
+          PYEOF
       - uses: actions/upload-artifact@v4
         with:
           name: animeup-${{ matrix.os }}
