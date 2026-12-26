@@ -147,6 +147,32 @@ fn paint_card(mut c: ui.canvas.Ctx, raw: [u8], mark: str, frac: f32, tick: u64) 
     if mark == "d" { quad(mut c, 0.0, by, w, h, rgb(0x34d399u32)) }
 }
 
+/// The AnimeUp logo, drawn as vectors (same shapes as assets/icon.svg) at `n` x `n` points.
+fn paint_logo(mut c: ui.canvas.Ctx, n: f32) {
+    let k = n / 512.0
+    let a = rgb(0x5b4bffu32)
+    let m = rgb(0x9c45e4u32)
+    let b = rgb(0xe03fc8u32)
+    c.tri(ui.canvas.Pt.new(0.0, 0.0), ui.canvas.Pt.new(n, 0.0), ui.canvas.Pt.new(0.0, n), a, m, m, 0u32)
+    c.tri(ui.canvas.Pt.new(n, 0.0), ui.canvas.Pt.new(n, n), ui.canvas.Pt.new(0.0, n), m, b, m, 0u32)
+    let w = 49.0 * k
+    let up = ui.canvas.StrokeStyle { width: w, ink: rgb(0xffffffu32), caps: ui.CAP_ROUND }
+    let dn = ui.canvas.StrokeStyle { width: w, ink: rgba(0xffffffu32, 0.59), caps: ui.CAP_ROUND }
+    c.line(ui.canvas.Pt.new(138.0 * k, 307.0 * k), ui.canvas.Pt.new(256.0 * k, 209.0 * k), up)
+    c.line(ui.canvas.Pt.new(256.0 * k, 209.0 * k), ui.canvas.Pt.new(374.0 * k, 307.0 * k), up)
+    c.line(ui.canvas.Pt.new(138.0 * k, 397.0 * k), ui.canvas.Pt.new(256.0 * k, 299.0 * k), dn)
+    c.line(ui.canvas.Pt.new(256.0 * k, 299.0 * k), ui.canvas.Pt.new(374.0 * k, 397.0 * k), dn)
+    let sx = 379.0 * k
+    let sy = 138.0 * k
+    let big = 29.0 * k
+    let sm = 12.0 * k
+    let wh = rgb(0xffffffu32)
+    c.tri_solid(ui.canvas.Pt.new(sx, sy - big), ui.canvas.Pt.new(sx + sm, sy), ui.canvas.Pt.new(sx - sm, sy), wh, 0u32)
+    c.tri_solid(ui.canvas.Pt.new(sx, sy + big), ui.canvas.Pt.new(sx + sm, sy), ui.canvas.Pt.new(sx - sm, sy), wh, 0u32)
+    c.tri_solid(ui.canvas.Pt.new(sx - big, sy), ui.canvas.Pt.new(sx, sy - sm), ui.canvas.Pt.new(sx, sy + sm), wh, 0u32)
+    c.tri_solid(ui.canvas.Pt.new(sx + big, sy), ui.canvas.Pt.new(sx, sy - sm), ui.canvas.Pt.new(sx, sy + sm), wh, 0u32)
+}
+
 fn card_view(mut v: ui.View<Msg>, s: State, i: u64) {
     let mark = s.marks[i].clone()
     let raw = if i < s.thumbs.len() { s.thumbs[i].clone() } else { [] }
@@ -171,9 +197,13 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     let fieldst = v.style(ui.Style { bg: .Some(rgb(0x0f0f13u32)), radius: 8.0, border_w: 1.0, border: .Some(rgb(0x34343fu32)), color: .Some(rgb(0xf4f4f5u32)), pad: ui.Insets.xy(12.0, 8.0), font: ui.Font.sized(14.0, 0) })
     let busy = s.phase == .Running
     v.col("root", ui.Box { h: .Fill, gap: 14.0, style: page }) { mut v =>
-        v.col("head", ui.Box { gap: 2.0 }) { mut v =>
-            label(mut v, "title", "AnimeUp", 26.0, 0xf4f4f5u32)
-            label(mut v, "sub", "Upscale anime video with Real-ESRGAN, right on your GPU", 13.0, 0x8b8b99u32)
+        v.row("head", ui.Box { gap: 14.0, align: .Center }) { mut v =>
+            let lg = v.style(ui.Style { radius: 12.0, clip_children: true })
+            v.canvas_styled("logo", ui.Size { w: 52.0, h: 52.0 }, lg) { mut c, t => paint_logo(mut c, 52.0) }
+            v.col("headtxt", ui.Box { gap: 2.0 }) { mut v =>
+                label(mut v, "title", "AnimeUp", 26.0, 0xf4f4f5u32)
+                label(mut v, "sub", "Upscale anime video with Real-ESRGAN, right on your GPU", 13.0, 0x8b8b99u32)
+            }
         }
         v.col("c1", ui.Box { gap: 8.0, style: card }) { mut v =>
             label(mut v, "l1", "VIDEO OR FOLDER", 11.0, 0x8b8b99u32)
