@@ -1,0 +1,54 @@
+/// `animeup-blood`: command-line front for the Blood port of AnimeUp's core.
+///   animeup-blood name FILE [OUTDIR] [SCALE]      destination name (never overwrites)
+///   animeup-blood probe FILE [FFMPEG]             size, rate, duration and default chunk via ffmpeg -i
+namespace animeup
+
+pub const USAGE: str = "usage:\n  animeup-blood name FILE [OUTDIR] [SCALE]\n  animeup-blood probe FILE [FFMPEG]\n"
+
+fn arg_or(a: Vec<str>, i: u64, fallback: str) -> str {
+    if i < a.len() { a[i].clone() } else { fallback }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } { try { run()? } catch { _ => 1u8 } }
+}
+
+fn run() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { std.sys.IoError, std.Malformed } {
+    let a = std.os.args()
+    if a.len() < 2u64 {
+        std.sys.Stdio.write_out(std.bytes.of_str(USAGE))?
+        return 2u8
+    }
+    let file = a[1].clone()
+    if a[0] == "name" {
+        let out_dir = arg_or(a, 2u64, "")
+        let scale = try { std.num.parse_u64(arg_or(a, 3u64, "2"))? } catch { _ => 2u64 }
+        let taken: Vec<str> = []
+        let first = unique_dst(file, out_dir, scale, taken)
+        let dst = loop (n: u64 = 1u64, cur: str = first) {
+            if n > 9999u64 || !std.sys.Fs.exists(cur)? { break cur }
+            continue(n + 1u64, unique_dst(file, out_dir, scale, [cur]))
+        }
+        std.sys.Stdio.write_out(std.bytes.of_str("${dst}\n"))?
+        return 0u8
+    }
+    if a[0] == "probe" {
+        let ff = arg_or(a, 2u64, "ffmpeg")
+        let cmd = std.sys.command(ff)
+        std.sys.arg(mut cmd, "-hide_banner")
+        std.sys.arg(mut cmd, "-i")
+        std.sys.arg(mut cmd, file)
+        let out = std.sys.Process.run_status(cmd)?
+        let text = out.stderr.clone()
+        let p = parse_probe(text)
+        if p is .Some(q) {
+            let c = default_chunk(q.w, q.h, 2u64)
+            std.sys.Stdio.write_out(std.bytes.of_str("${q.w}x${q.h} ${q.fps} fps ${q.duration} s chunk@2x=${c}\n"))?
+            return 0u8
+        }
+        std.sys.Stdio.eprintln("no video stream found")
+        return 1u8
+    }
+    std.sys.Stdio.write_out(std.bytes.of_str(USAGE))?
+    2u8
+}

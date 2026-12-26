@@ -1,0 +1,7 @@
+/// AnimeUp core in Blood: video detection, output naming, ffmpeg probe parsing, encoder arguments.
+Package {
+    name: "animeup"
+    src: "."
+    entry: "animeup.main"
+    ffi: Ffi {}
+}
