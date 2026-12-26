@@ -15,6 +15,28 @@ fn is_windows() -> bool needs { std.sys.Env } {
 
 fn pjoin(a: str, b: str) -> str { std.path.join(a, b) }
 
+/// Runs `cmd` and watches for WORK/cancel (stop everything) or WORK/skip (stop this video): the child is killed at once.
+fn shw(cmd: std.sys.Command, work: str) -> bool needs { std.sys.Fs, std.sys.Process } {
+    let child = try { std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: std.sys.StdinMode.Null, stdout: std.sys.Stream.Null, stderr: std.sys.Stream.Null, own_group: false, reset_sigpipe: true, detached: false })? } catch { _ => return false }
+    loop (c: std.sys.IoChild = move child) {
+        let w = try { std.sys.IoChild.wait_within(mut c, 150000000u64)? } catch { _ => { std.sys.IoChild.abort(move c)
+            return false } }
+        if w is .Some(x) {
+            let _ = try { std.sys.IoChild.close_exit(move c)? } catch { _ => std.sys.Exit.Unknown }
+            return x is .Code { code } && code == 0u8
+        }
+        if stop_asked(work.clone()) {
+            std.sys.IoChild.abort(move c)
+            return false
+        }
+        continue(move c)
+    }
+}
+
+fn stop_asked(work: str) -> bool needs { std.sys.Fs } {
+    (try { std.sys.Fs.exists(pjoin(work.clone(), "cancel"))? } catch { _ => false }) || (try { std.sys.Fs.exists(pjoin(work, "skip"))? } catch { _ => false })
+}
+
 fn sh(cmd: std.sys.Command) -> bool needs { std.sys.Process } {
     let o = try { std.sys.Process.run_status(cmd)? } catch { _ => return false }
     o.status is .Code { code } && code == 0u8
@@ -47,6 +69,7 @@ fn report(work: str, stage: str, done: u64, total: u64, err: str) needs { std.sy
 }
 
 fn bail(j: Job, msg: str, done: u64, total: u64) -> u8 needs { std.sys.Fs } {
+    if stop_asked(j.work.clone()) { return 3u8 }
     let stage = if j.label == "" { "Failed" } else { "${j.label}failed" }
     report(j.work.clone(), stage, done, total, msg)
     1u8
@@ -96,7 +119,7 @@ pub fn run_job(j: Job) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process } 
         let start = (ci * chunk).to_f64() / p.fps_f
         let dec = std.sys.command(j.ffmpeg)
         for a in ["-y", "-v", "error", "-ss", "${start}", "-i", j.src.clone(), "-map", "0:v:0", "-an", "-sn", "-vf", "fps=${p.fps}", "-frames:v", "${chunk}", pjoin(din, "%06d.png")] { std.sys.arg(mut dec, a) }
-        if !sh(dec) { return bail(j, "ffmpeg could not read the video.", done, total) }
+        if !shw(dec, j.work.clone()) { return bail(j, "ffmpeg could not read the video.", done, total) }
         let got = count_files(din)
         if got == 0u64 { break done }
         report(j.work, "${j.label}Chunk ${ci + 1u64} of ${n}: upscaling on GPU", done, total, "")
@@ -104,7 +127,7 @@ pub fn run_job(j: Job) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process } 
         for a in ["-i", din.clone(), "-o", dout.clone(), "-n", name.clone(), "-s", "${j.scale}", "-m", models.clone(), "-f", "png", "-j", j.jobs.clone()] { std.sys.arg(mut up, a) }
         if j.gpu != "auto" && j.gpu != "" { std.sys.arg(mut up, "-g"); std.sys.arg(mut up, j.gpu.clone()) }
         if j.tile != 0u64 { std.sys.arg(mut up, "-t"); std.sys.arg(mut up, "${j.tile}") }
-        if !sh(up) { return bail(j, "realesrgan-ncnn-vulkan failed (GPU or model problem).", done, total) }
+        if !shw(up, j.work.clone()) { return bail(j, "realesrgan-ncnn-vulkan failed (GPU or model problem).", done, total) }
         if count_files(dout) != got { return bail(j, "GPU produced ${count_files(dout)} of ${got} frames.", done, total) }
         report(j.work, "${j.label}Chunk ${ci + 1u64} of ${n}: encoding", done, total, "")
         let seg = pjoin(j.work, "seg_${ci}.mp4")
@@ -112,7 +135,7 @@ pub fn run_job(j: Job) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process } 
         for a in ["-y", "-hide_banner", "-loglevel", "error", "-framerate", p.fps.clone(), "-i", pjoin(dout, "%06d.png"), "-vf", "crop=trunc(iw/2)*2:trunc(ih/2)*2"] { std.sys.arg(mut en, a) }
         for a in encoder_args(j.enc, 4u64) { std.sys.arg(mut en, a) }
         for a in ["-pix_fmt", "yuv420p", seg.clone()] { std.sys.arg(mut en, a) }
-        if !sh(en) { return bail(j, "ffmpeg could not encode the video.", done, total) }
+        if !shw(en, j.work.clone()) { return bail(j, "ffmpeg could not encode the video.", done, total) }
         list.push_str("file '${seg}'\n")
         continue(ci + 1u64, done + got)
     }
@@ -130,12 +153,12 @@ pub fn run_job(j: Job) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process } 
     0u8
 }
 
-fn mux(j: Job, list: str, audio: str) -> bool needs { std.sys.Process } {
+fn mux(j: Job, list: str, audio: str) -> bool needs { std.sys.Fs, std.sys.Process } {
     let m = std.sys.command(j.ffmpeg)
     for a in ["-y", "-hide_banner", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", list.clone(), "-i", j.src.clone(), "-map", "0:v:0", "-map", "1:a?", "-c:v", "copy", "-c:a", audio.clone()] { std.sys.arg(mut m, a) }
     if audio == "aac" { std.sys.arg(mut m, "-b:a"); std.sys.arg(mut m, "192k") }
     for a in ["-shortest", "-movflags", "+faststart", j.dst.clone()] { std.sys.arg(mut m, a) }
-    sh(m)
+    shw(m, j.work.clone())
 }
 
 /// All videos under `path` (a file, or a folder searched up to six levels deep). Our own `_AI_` outputs are skipped inside folders.
@@ -181,9 +204,17 @@ pub fn run_queue(input: str, base: Job) -> u8 needs { std.sys.Env, std.sys.Fs, s
         states[i] = "r"
         write_items(base.work.clone(), files, states)
         let r = run_job(j)
-        states[i] = if r == 0u8 { "d" } else { "f" }
+        let _ = try { std.sys.Fs.remove(pjoin(base.work.clone(), "skip"))? } catch { _ => () }
+        let was_cancel = try { std.sys.Fs.exists(pjoin(base.work.clone(), "cancel"))? } catch { _ => false }
+        states[i] = if r == 0u8 { "d" } else if r == 3u8 { "c" } else { "f" }
         write_items(base.work.clone(), files, states)
-        if r != 0u8 { errs.push_str("${file_name(src)}: failed. ") }
+        if was_cancel {
+            for k in (i + 1u64)..files.len() { states[k] = "c" }
+            write_items(base.work.clone(), files, states)
+            report(base.work.clone(), "Cancelled", ok, files.len(), "")
+            return 3u8
+        }
+        if r != 0u8 && r != 3u8 { errs.push_str("${file_name(src)}: failed. ") }
         continue(i + 1u64, if r == 0u8 { ok + 1u64 } else { ok })
     }
     let msg = errs.to_str() ?? ""

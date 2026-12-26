@@ -6,7 +6,7 @@ namespace animeup
 
 @derive(Copy, Eq) pub enum Phase { Idle, Running, Done, Failed }
 
-pub enum Msg { Src(str), Scale(u64), Enc(str), Model(str), Pick(str), Update, Start, Tick, Quit }
+pub enum Msg { Src(str), Scale(u64), Enc(str), Model(str), Pick(str), Update, Start, Cancel, Skip, Tick, Quit }
 
 pub struct State {
     src: str = ""
@@ -186,6 +186,7 @@ fn card_view(mut v: ui.View<Msg>, s: State, i: u64) {
         let (txt, tone) = if mark == "r" { ("${(frac * 100.0).to_u64()} % - upscaling", 0xb7b0ffu32) }
             else if mark == "d" { ("Done", 0x6ee7a8u32) }
             else if mark == "f" { ("Failed", 0xff7a7au32) }
+            else if mark == "c" { ("Cancelled", 0x8b8b99u32) }
             else { ("Waiting", 0x8b8b99u32) }
         label(mut v, "state", txt, 11.0, tone)
     }
@@ -243,6 +244,11 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             let fill = v.style(ui.Style { bg: .Some(rgb(ACCENT)), radius: 5.0 })
             v.col("prog", ui.Box { gap: 8.0 }) { mut v =>
                 label(mut v, "stage", short(s.stage.clone(), 80u64), 13.0, 0xe4e4e7u32)
+                let stop_st = v.style(ui.Style { bg: .Some(rgb(0x3a1d1du32)), hover_bg: .Some(rgb(0x5a2626u32)), radius: 8.0, pad: ui.Insets.xy(14.0, 8.0), color: .Some(rgb(0xffb4b4u32)), font: ui.Font.sized(13.0, 0) })
+                v.row("stops", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                    v.button_styled("cancel", "Cancel all", stop_st, Msg.Cancel)
+                    if s.names.len() > 1u64 { v.button_styled("skip", "Skip this video", stop_st, Msg.Skip) }
+                }
                 v.row("track", ui.Box { w: .Fixed(TRACK_W), h: .Fixed(10.0), style: track }) { mut v =>
                     v.spacer_styled("fill", .Fixed(TRACK_W * pct(s)), .Fixed(10.0), fill)
                 }
@@ -302,6 +308,17 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
                 if spawn_self(args, mut s) { cmds.send(Msg.Tick) } else { s.phase = .Failed }
             }
         }
+        .Cancel => {
+            if s.phase == .Running {
+                try { std.sys.write_text(std.path.join(s.work.clone(), "cancel"), "1")? } catch { _ => () }
+                s.stage = "Cancelling..."
+            }
+        }
+        .Skip => {
+            if s.phase == .Running {
+                try { std.sys.write_text(std.path.join(s.work.clone(), "skip"), "1")? } catch { _ => () }
+            }
+        }
         .Tick => {
             s.tick = s.tick + 1u64
             if s.picking {
@@ -338,7 +355,7 @@ fn begin(mut s: State, stage: str) needs { std.sys.Env, std.sys.Fs, std.sys.Proc
     s.thumbs = []
     s.work = std.path.join(tmp_dir(), "animeup_work_${std.sys.Process.pid()}")
     try { std.sys.Fs.make_dir_all(s.work.clone())? } catch { _ => () }
-    for f in ["progress.txt", "items.txt"] {
+    for f in ["progress.txt", "items.txt", "cancel", "skip"] {
         try { std.sys.Fs.remove(std.path.join(s.work.clone(), f))? } catch { _ => () }
     }
 }
@@ -387,6 +404,7 @@ fn read_progress(mut s: State) needs { std.sys.Fs } {
     s.err = l[3].clone()
     if l[0] == "Done" { s.phase = .Done }
     if l[0] == "Failed" { s.phase = .Failed }
+    if l[0] == "Cancelled" { s.phase = .Idle }
 }
 
 /// WORK/items.txt: one `<state>|<path>` line per video; WORK/thumb_<i>.raw: the 9x8 RGB preview.
