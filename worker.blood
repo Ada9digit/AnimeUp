@@ -33,6 +33,61 @@ fn shw(cmd: std.sys.Command, work: str) -> bool needs { std.sys.Fs, std.sys.Proc
     }
 }
 
+
+fn bg_options() -> std.sys.SpawnOptions {
+    std.sys.SpawnOptions { stdin: std.sys.StdinMode.Null, stdout: std.sys.Stream.Null, stderr: std.sys.Stream.Null, own_group: false, reset_sigpipe: true, detached: false }
+}
+
+/// Starts `cmd` without waiting. `.None` when it could not start.
+fn spawn_bg(cmd: std.sys.Command) -> Option<std.sys.IoChild> needs { std.sys.Process } {
+    let c = try { std.sys.spawn_io(cmd, bg_options())? } catch { _ => return .None }
+    .Some(move c)
+}
+
+/// Waits for a background child (stop flag kills it). `need`: a missing child counts as failure.
+fn wait_child(move c: Option<std.sys.IoChild>, need: bool, work: str) -> bool needs { std.sys.Fs, std.sys.Process } {
+    match move c {
+        .None => !need
+        .Some(ch) => loop (k: std.sys.IoChild = move ch) {
+            let w = try { std.sys.IoChild.wait_within(mut k, 150000000u64)? } catch { _ => { std.sys.IoChild.abort(move k)
+                return false } }
+            if w is .Some(x) {
+                let _ = try { std.sys.IoChild.close_exit(move k)? } catch { _ => std.sys.Exit.Unknown }
+                return x is .Code { code } && code == 0u8
+            }
+            if stop_asked(work.clone()) {
+                std.sys.IoChild.abort(move k)
+                return false
+            }
+            continue(move k)
+        }
+    }
+}
+
+fn kill_child(move c: Option<std.sys.IoChild>) needs { std.sys.Process } {
+    match move c {
+        .Some(k) => std.sys.IoChild.abort(move k)
+        .None => ()
+    }
+}
+
+fn dec_cmd(j: Job, p: Probe, chunk: u64, ci: u64) -> std.sys.Command needs { std.sys.Fs } {
+    let din = pjoin(j.work.clone(), "in_${ci}")
+    try { std.sys.Fs.make_dir_all(din.clone())? } catch { _ => () }
+    let start = (ci * chunk).to_f64() / p.fps_f
+    let dec = std.sys.command(j.ffmpeg.clone())
+    for a in ["-y", "-v", "error", "-ss", "${start}", "-i", j.src.clone(), "-map", "0:v:0", "-an", "-sn", "-vf", "fps=${p.fps}", "-frames:v", "${chunk}", pjoin(din, "%06d.png")] { std.sys.arg(mut dec, a) }
+    dec
+}
+
+fn enc_cmd(j: Job, p: Probe, ci: u64) -> std.sys.Command {
+    let en = std.sys.command(j.ffmpeg.clone())
+    for a in ["-y", "-hide_banner", "-loglevel", "error", "-framerate", p.fps.clone(), "-i", pjoin(pjoin(j.work.clone(), "out_${ci}"), "%06d.png"), "-vf", "crop=trunc(iw/2)*2:trunc(ih/2)*2"] { std.sys.arg(mut en, a) }
+    for a in encoder_args(j.enc.clone(), 4u64) { std.sys.arg(mut en, a) }
+    for a in ["-pix_fmt", "yuv420p", pjoin(j.work.clone(), "seg_${ci}.mp4")] { std.sys.arg(mut en, a) }
+    en
+}
+
 fn stop_asked(work: str) -> bool needs { std.sys.Fs } {
     (try { std.sys.Fs.exists(pjoin(work.clone(), "cancel"))? } catch { _ => false }) || (try { std.sys.Fs.exists(pjoin(work, "skip"))? } catch { _ => false })
 }
@@ -107,40 +162,55 @@ pub fn run_job(j: Job) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process } 
     let name = model_file(j.model, j.scale)
     let models = pjoin(j.ncnn, "models")
     let list = std.bytes.Bytes.new()
-    let done = loop (ci: u64 = 0u64, done: u64 = 0u64) {
-        if ci >= n { break done }
-        let din = pjoin(j.work, "in")
-        let dout = pjoin(j.work, "out")
-        remove_tree(din)
-        remove_tree(dout)
-        try { std.sys.Fs.make_dir_all(din)? } catch { _ => return bail(j, "cannot create work folder", done, total) }
-        try { std.sys.Fs.make_dir_all(dout)? } catch { _ => return bail(j, "cannot create work folder", done, total) }
+    // Three stages overlap: while the GPU upscales chunk N, ffmpeg already reads chunk N+1 and encodes chunk N-1.
+    let in0 = pjoin(j.work, "in_0")
+    remove_tree(in0.clone())
+    let first_dec = spawn_bg(dec_cmd(j.clone(), p.clone(), chunk, 0u64))
+    let done = loop (ci: u64 = 0u64, done: u64 = 0u64, dch: Option<std.sys.IoChild> = first_dec, ech: Option<std.sys.IoChild> = .None) {
+        if ci >= n {
+            kill_child(move dch)
+            if !wait_child(move ech, false, j.work.clone()) { return bail(j, "ffmpeg could not encode the video.", done, total) }
+            break done
+        }
+        let din = pjoin(j.work, "in_${ci}")
+        let dout = pjoin(j.work, "out_${ci}")
         report(j.work, "${j.label}Chunk ${ci + 1u64} of ${n}: reading frames", done, total, "")
-        let start = (ci * chunk).to_f64() / p.fps_f
-        let dec = std.sys.command(j.ffmpeg)
-        for a in ["-y", "-v", "error", "-ss", "${start}", "-i", j.src.clone(), "-map", "0:v:0", "-an", "-sn", "-vf", "fps=${p.fps}", "-frames:v", "${chunk}", pjoin(din, "%06d.png")] { std.sys.arg(mut dec, a) }
-        if !shw(dec, j.work.clone()) { return bail(j, "ffmpeg could not read the video.", done, total) }
-        let got = count_files(din)
-        if got == 0u64 { break done }
+        if !wait_child(move dch, true, j.work.clone()) { kill_child(move ech)
+            return bail(j, "ffmpeg could not read the video.", done, total) }
+        let got = count_files(din.clone())
+        if got == 0u64 {
+            if !wait_child(move ech, false, j.work.clone()) { return bail(j, "ffmpeg could not encode the video.", done, total) }
+            break done
+        }
+        let nin = pjoin(j.work, "in_${ci + 1u64}")
+        let ndch: Option<std.sys.IoChild> = if ci + 1u64 < n { remove_tree(nin.clone())
+            spawn_bg(dec_cmd(j.clone(), p.clone(), chunk, ci + 1u64)) } else { .None }
+        try { std.sys.Fs.make_dir_all(dout.clone())? } catch { _ => { kill_child(move ndch)
+            kill_child(move ech)
+            return bail(j, "cannot create work folder", done, total) } }
         report(j.work, "${j.label}Chunk ${ci + 1u64} of ${n}: upscaling on GPU", done, total, "")
         let up = std.sys.command(pjoin(j.ncnn, if is_windows() { "realesrgan-ncnn-vulkan.exe" } else { "realesrgan-ncnn-vulkan" }))
         for a in ["-i", din.clone(), "-o", dout.clone(), "-n", name.clone(), "-s", "${j.scale}", "-m", models.clone(), "-f", "png", "-j", j.jobs.clone()] { std.sys.arg(mut up, a) }
         if j.gpu != "auto" && j.gpu != "" { std.sys.arg(mut up, "-g"); std.sys.arg(mut up, j.gpu.clone()) }
         if j.tile != 0u64 { std.sys.arg(mut up, "-t"); std.sys.arg(mut up, "${j.tile}") }
-        if !shw(up, j.work.clone()) { return bail(j, "realesrgan-ncnn-vulkan failed (GPU or model problem).", done, total) }
-        if count_files(dout) != got { return bail(j, "GPU produced ${count_files(dout)} of ${got} frames.", done, total) }
-        report(j.work, "${j.label}Chunk ${ci + 1u64} of ${n}: encoding", done, total, "")
+        if !shw(up, j.work.clone()) { kill_child(move ndch)
+            kill_child(move ech)
+            return bail(j, "realesrgan-ncnn-vulkan failed (GPU or model problem).", done, total) }
+        if count_files(dout.clone()) != got { kill_child(move ndch)
+            kill_child(move ech)
+            return bail(j, "GPU produced ${count_files(dout.clone())} of ${got} frames.", done, total) }
+        remove_tree(din)
+        if !wait_child(move ech, false, j.work.clone()) { kill_child(move ndch)
+            return bail(j, "ffmpeg could not encode the video.", done, total) }
+        if ci > 0u64 { remove_tree(pjoin(j.work, "out_${ci - 1u64}")) }
         let seg = pjoin(j.work, "seg_${ci}.mp4")
-        let en = std.sys.command(j.ffmpeg)
-        for a in ["-y", "-hide_banner", "-loglevel", "error", "-framerate", p.fps.clone(), "-i", pjoin(dout, "%06d.png"), "-vf", "crop=trunc(iw/2)*2:trunc(ih/2)*2"] { std.sys.arg(mut en, a) }
-        for a in encoder_args(j.enc, 4u64) { std.sys.arg(mut en, a) }
-        for a in ["-pix_fmt", "yuv420p", seg.clone()] { std.sys.arg(mut en, a) }
-        if !shw(en, j.work.clone()) { return bail(j, "ffmpeg could not encode the video.", done, total) }
         list.push_str("file '${seg}'\n")
-        continue(ci + 1u64, done + got)
+        let nech = spawn_bg(enc_cmd(j.clone(), p.clone(), ci))
+        report(j.work, "${j.label}Chunk ${ci + 1u64} of ${n}: encoding while the next one upscales", done + got, total, "")
+        continue(ci + 1u64, done + got, move ndch, move nech)
     }
-    remove_tree(pjoin(j.work, "in"))
-    remove_tree(pjoin(j.work, "out"))
+    for k in 0..(n + 1u64) { remove_tree(pjoin(j.work, "in_${k}"))
+        remove_tree(pjoin(j.work, "out_${k}")) }
     if done == 0u64 { return bail(j, "No frames could be read from the video.", 0u64, total) }
     report(j.work, "${j.label}Adding audio...", done, total, "")
     let lf = pjoin(j.work, "list.txt")

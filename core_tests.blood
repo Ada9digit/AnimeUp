@@ -26,7 +26,7 @@ test "model, encoder, chunk, jobs" {
     assert x[1] == "libx264"
     assert x[x.len() - 1u64] == "4"
     assert encoder_args("nvenc", 4u64)[1] == "h264_nvenc"
-    assert default_chunk(1280u64, 720u64, 2u64) == 1200000000u64 / ((1280u64 * 720u64 + 2560u64 * 1440u64) * 3u64 / 2u64)
+    assert default_chunk(1280u64, 720u64, 2u64) == 600000000u64 / ((1280u64 * 720u64 + 2560u64 * 1440u64) * 3u64 / 2u64)
     assert default_chunk(64u64, 64u64, 2u64) == 480u64
     assert valid_jobs("2:2:2")
     assert valid_jobs("1:2:2")
