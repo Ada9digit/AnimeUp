@@ -38,7 +38,7 @@ Status: built on all three systems by CI. Only the Windows version has been run 
 ## Check version and update
 
 - **Version:** the window shows `AnimeUp <version> (<build>)` at the bottom right; `animeup --version` prints the same. The build is the first 7 characters of the commit CI built it from.
-- **Check for updates:** the button at the bottom right asks GitHub whether a newer build is published. If there is one, it asks you; **Install update** downloads it, checks its SHA-256 against the published checksum, swaps the program file and offers **Restart now**. It only checks when you click. Install is blocked while a job is running. Needs `curl` (built into Windows 10/11 and macOS; install it on Linux if missing) and a program folder you can write to. Builds are not code-signed, so you trust this repository as the source.
+- **Check version and update now:** the button at the bottom right asks GitHub whether a newer build is published. If there is one it installs it right away (while a job runs it shows **Install update** instead, to click when the jobs are done). It downloads the build, checks its SHA-256 against the published checksum, swaps the program file and offers **Restart now**. It only checks when you click. Install is blocked while a job is running. Needs `curl` (built into Windows 10/11 and macOS; install it on Linux if missing) and a program folder you can write to. Builds are not code-signed, so you trust this repository as the source.
 - **Update by hand:** run the install command again (Windows: the Command Prompt line; Linux/macOS: the `curl` lines) or replace `animeup.exe` by hand. The upscaler (`ncnn`), ffmpeg and your settings (`animeup.cfg`) stay.
 
 ## Build yourself

@@ -107,13 +107,24 @@ impl App {
         self.note = if added == 0 { "No new videos found in that selection.".into() } else { format!("{added} video(s) added.") };
     }
 
-    fn check_update(&self, ctx: &egui::Context) {
+    /// Check GitHub for a newer build. With `install`, a newer build is installed right away (nothing is
+    /// installed while jobs run: the Install button is shown instead).
+    fn check_update(&self, ctx: &egui::Context, install: bool) {
         *self.upd.lock().unwrap() = Upd::Checking;
         let (st, ctx) = (self.upd.clone(), ctx.clone());
+        let busy = self.running.load(Ordering::SeqCst);
         std::thread::spawn(move || {
             *st.lock().unwrap() = match updater::check() {
+                Ok(updater::Check::Newer { sha256, .. }) if install && !busy => {
+                    *st.lock().unwrap() = Upd::Installing;
+                    ctx.request_repaint();
+                    match updater::install(&sha256) {
+                        Ok(()) => Upd::Installed,
+                        Err(e) => Upd::Failed(e),
+                    }
+                }
                 Ok(updater::Check::Newer { source, sha256 }) => Upd::Offer { source, sha256 },
-                Ok(updater::Check::Current) => Upd::Msg("You have the latest version.".into()),
+                Ok(updater::Check::Current) => Upd::Msg(format!("You have the latest version ({}).", version_text())),
                 Ok(updater::Check::DevBuild) => Upd::Msg("Not a published build; cannot compare.".into()),
                 Err(e) => Upd::Failed(e),
             };
@@ -422,16 +433,16 @@ impl eframe::App for App {
                     let busy = self.running.load(Ordering::SeqCst);
                     match state {
                         Upd::Idle => {
-                            if ui.small_button("Check for updates").on_hover_text(REPO_URL).clicked() {
-                                self.check_update(ctx);
+                            if ui.small_button("Check version and update now").on_hover_text(REPO_URL).clicked() {
+                                self.check_update(ctx, true);
                             }
                         }
                         Upd::Checking => {
                             ui.weak("Checking...");
                         }
                         Upd::Msg(t) => {
-                            if ui.small_button("Check again").clicked() {
-                                self.check_update(ctx);
+                            if ui.small_button("Check version and update now").clicked() {
+                                self.check_update(ctx, true);
                             }
                             ui.weak(t);
                         }
@@ -456,7 +467,7 @@ impl eframe::App for App {
                         }
                         Upd::Failed(e) => {
                             if ui.small_button("Try again").clicked() {
-                                self.check_update(ctx);
+                                self.check_update(ctx, true);
                             }
                             ui.colored_label(egui::Color32::from_rgb(230, 90, 70), e);
                         }
