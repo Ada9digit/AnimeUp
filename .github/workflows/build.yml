@@ -57,7 +57,7 @@ jobs:
           Invoke-WebRequest https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.ps1 -OutFile install.ps1
           ./install.ps1 -Version 0.0.23
           "$HOME\.blood\bin" | Out-File -Append -FilePath $env:GITHUB_PATH
-      - name: Linux: Clang 19 and the window libraries
+      - name: "Linux - Clang 19 and the window libraries"
         if: runner.os == 'Linux'
         run: |
           curl -fsSL https://apt.llvm.org/llvm.sh -o llvm.sh
