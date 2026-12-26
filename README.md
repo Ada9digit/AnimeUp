@@ -6,6 +6,12 @@ AnimeUp: anime video upscaler for Windows, Linux and macOS (360p → 1080p). Rus
 
 *The window on Linux. Pick videos, choose 2x, 3x or 4x (360p x3 = 1080p), choose a model and encoder, press Start.*
 
+## Example: 360p to 1080p
+
+![360p vs 1080p, same frame](docs/compare.gif)
+
+*One frame of a 360x640 clip, upscaled 3x to 1080x1920 with AnimeUp (AnimeVideo v3). Left of the line: the 360p original, enlarged without smoothing. Right: the result. For a draggable slider, download `docs/compare-slider.html` and open it in a browser.*
+
 ## Install (Windows, Command Prompt)
 
 Open **Command Prompt** (Win+R, type `cmd`) and paste this whole line. It makes an `AnimeUp` folder, downloads `animeup.exe` and the helper scripts, then downloads the upscaler and FFmpeg:
