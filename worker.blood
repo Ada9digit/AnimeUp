@@ -17,6 +17,11 @@ fn pjoin(a: str, b: str) -> str { std.path.join(a, b) }
 
 /// Runs `cmd` and watches for WORK/cancel (stop everything) or WORK/skip (stop this video): the child is killed at once.
 fn shw(cmd: std.sys.Command, work: str) -> bool needs { std.sys.Fs, std.sys.Process } {
+    shw_p(cmd, work, "", 0u64, 0u64, "")
+}
+
+/// Like `shw`, and while the child runs reports `base + files in outdir` as the frame count (a live per-frame progress).
+fn shw_p(cmd: std.sys.Command, work: str, outdir: str, base: u64, total: u64, stage: str) -> bool needs { std.sys.Fs, std.sys.Process } {
     let child = try { std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: std.sys.StdinMode.Null, stdout: std.sys.Stream.Null, stderr: std.sys.Stream.Null, own_group: false, reset_sigpipe: true, detached: false })? } catch { _ => return false }
     loop (c: std.sys.IoChild = move child) {
         let w = try { std.sys.IoChild.wait_within(mut c, 150000000u64)? } catch { _ => { std.sys.IoChild.abort(move c)
@@ -29,6 +34,7 @@ fn shw(cmd: std.sys.Command, work: str) -> bool needs { std.sys.Fs, std.sys.Proc
             std.sys.IoChild.abort(move c)
             return false
         }
+        if outdir.len() > 0u64 { report(work.clone(), stage.clone(), base + count_files(outdir.clone()), total, "") }
         continue(move c)
     }
 }
@@ -193,7 +199,7 @@ pub fn run_job(j: Job) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process } 
         for a in ["-i", din.clone(), "-o", dout.clone(), "-n", name.clone(), "-s", "${j.scale}", "-m", models.clone(), "-f", "png", "-j", j.jobs.clone()] { std.sys.arg(mut up, a) }
         if j.gpu != "auto" && j.gpu != "" { std.sys.arg(mut up, "-g"); std.sys.arg(mut up, j.gpu.clone()) }
         if j.tile != 0u64 { std.sys.arg(mut up, "-t"); std.sys.arg(mut up, "${j.tile}") }
-        if !shw(up, j.work.clone()) { kill_child(move ndch)
+        if !shw_p(up, j.work.clone(), dout.clone(), done, total, "${j.label}Chunk ${ci + 1u64} of ${n}: upscaling on GPU") { kill_child(move ndch)
             kill_child(move ech)
             return bail(j, "realesrgan-ncnn-vulkan failed (GPU or model problem).", done, total) }
         if count_files(dout.clone()) != got { kill_child(move ndch)
