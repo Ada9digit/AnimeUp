@@ -4,6 +4,15 @@
 
 Upscales anime video with Real-ESRGAN (ncnn-vulkan) and FFmpeg. Written in [Blood](https://github.com/anomalyco/blood) (the earlier Rust version is in this repository's history, last at commit 181bf18).
 
+
+## Result
+
+360p source on the left, the AnimeUp 3x result (1080p) on the right (a slider sweeps across the same frame):
+
+<p align="center"><img src="docs/compare.gif" width="360" alt="360p versus 1080p AnimeUp 3x comparison"></p>
+
+The same comparison as a video: [docs/compare.mp4](docs/compare.mp4).
+
 - `animeup` with no arguments opens the window: paste a video or folder path (folders are searched, our own `_AI_` outputs are skipped), pick scale, encoder and model, press Start. Files are processed one after another in a separate process, so the window stays responsive. **Check version and update now** replaces the program with the published build after checking its SHA-256.
 - `animeup queue INPUT SCALE FFMPEG NCNN_DIR WORK [MODEL ENC JOBS GPU TILE]` and `animeup update WORK` are what the window starts.
 - `animeup run SRC DST SCALE FFMPEG NCNN_DIR WORK [MODEL ENC JOBS GPU TILE]` runs one job from the command line; progress is written to `WORK/progress.txt`.
