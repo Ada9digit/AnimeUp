@@ -6,7 +6,7 @@ namespace animeup
 
 @derive(Copy, Eq) pub enum Phase { Idle, Running, Done, Failed }
 
-pub enum Msg { Src(str), Scale(u64), Enc(str), Model(str), Pick(str), Update, Start, Cancel, Skip, Tick, Quit }
+pub enum Msg { Src(str), Scale(u64), Enc(str), Model(str), Pick(str), Update, Start, Cancel, Skip, Again, Tick, Quit }
 
 pub struct State {
     src: str = ""
@@ -48,22 +48,59 @@ fn pct(s: State) -> f32 {
 fn rgb(c: u32) -> ui.Color { ui.Color.from_rgb(c, 1.0) }
 fn rgba(c: u32, a: f32) -> ui.Color { ui.Color.from_rgb(c, a) }
 
-const ACCENT: u32 = 0x6d5efcu32
+// Material 3 Expressive, dark, coloured from the logo (violet to pink).
+const ACCENT: u32 = 0x8b7cffu32
+const PRIMARY: u32 = 0xcabeffu32
+const ON_PRIMARY: u32 = 0x271a63u32
+const PAGE: u32 = 0x121016u32
+const CARD: u32 = 0x1d1a26u32
+const TONE: u32 = 0x2c283au32
+const TONE_HI: u32 = 0x3a354du32
+const INK: u32 = 0xede9f7u32
+const MUTED: u32 = 0xa6a0b8u32
 const TRACK_W: f32 = 556.0
 const THUMB_W: f32 = 176.0
 const THUMB_H: f32 = 99.0
 
-fn chip(mut v: ui.View<Msg>, key: str, label: str, on_: bool, move msg: Msg) {
-    let st = if on_ {
-        v.style(ui.Style { bg: .Some(rgb(ACCENT)), hover_bg: .Some(rgb(0x7f72ffu32)), radius: 8.0, pad: ui.Insets.xy(14.0, 8.0), color: .Some(rgb(0xffffffu32)), font: ui.Font.sized(13.0, 0) })
-    } else {
-        v.style(ui.Style { bg: .Some(rgb(0x23232au32)), hover_bg: .Some(rgb(0x2e2e38u32)), radius: 8.0, pad: ui.Insets.xy(14.0, 8.0), color: .Some(rgb(0xc9c9d3u32)), font: ui.Font.sized(13.0, 0) })
+fn bold(size: f32) -> ui.Font {
+    ui.Font { align: ui.TextAlign.Center, trim_line_height: true, ..ui.Font.sized(size, ui.FACE_SEMIBOLD) }
+}
+
+fn violet_pink() -> ui.Gradient { ui.Gradient { from: rgb(0x5b4bffu32), to: rgb(0xd63cc4u32) } }
+
+/// A label centred in a box of the given size, as a pressable surface.
+fn key_button(mut v: ui.View<Msg>, key: str, label: str, w: ui.Sizing, h: f32, size: f32, move look: ui.Style, move msg: Msg) {
+    let pad_y = std.num.max(0.0, (h - size * 1.3) * 0.5)
+    let st = v.style(ui.Style { font: bold(size), text_align: .Some(ui.TextAlign.Center), text_trim: ui.TextTrim.Cap, pad: ui.Insets.xy(12.0, pad_y), ..look })
+    v.button_box(key, label, w, .Fixed(h), st, msg)
+}
+
+/// One segment of a connected button group: the chosen one becomes a full pill.
+fn chip(mut v: ui.View<Msg>, key: str, label: str, on_: bool, first: bool, last: bool, move msg: Msg) {
+    let l: f32 = if on_ || first { 20.0 } else { 6.0 }
+    let r: f32 = if on_ || last { 20.0 } else { 6.0 }
+    let look = ui.Style {
+        bg: .Some(rgb(if on_ { PRIMARY } else { TONE })),
+        hover_bg: .Some(rgb(if on_ { 0xd8d0ffu32 } else { TONE_HI })),
+        color: .Some(rgb(if on_ { ON_PRIMARY } else { INK })),
+        radii: .Some(ui.CornerRadii.new(l, r, r, l))
     }
-    v.button_styled(key, label, st, msg)
+    key_button(mut v, key, label, .Fill, 40.0, 13.0, look, msg)
+}
+
+/// A standalone tonal pill.
+fn pill(mut v: ui.View<Msg>, key: str, label: str, w: f32, move msg: Msg) {
+    let look = ui.Style { bg: .Some(rgb(TONE)), hover_bg: .Some(rgb(TONE_HI)), color: .Some(rgb(INK)), radius: 20.0 }
+    key_button(mut v, key, label, .Fixed(w), 40.0, 13.0, look, msg)
 }
 
 fn label(mut v: ui.View<Msg>, key: str, text: str, size: f32, c: u32) {
     let st = v.style(ui.Style { color: .Some(rgb(c)), font: ui.Font.sized(size, 0) })
+    v.text(key, text, st)
+}
+
+fn title(mut v: ui.View<Msg>, key: str, text: str) {
+    let st = v.style(ui.Style { color: .Some(rgb(PRIMARY)), font: ui.Font.sized(12.0, ui.FACE_SEMIBOLD) })
     v.text(key, text, st)
 }
 
@@ -121,7 +158,7 @@ fn paint_card(mut c: ui.canvas.Ctx, raw: [u8], mark: str, frac: f32, tick: u64) 
             }
         }
     } else {
-        quad(mut c, 0.0, 0.0, w, h, rgb(0x23232au32))
+        quad(mut c, 0.0, 0.0, w, h, rgb(TONE))
     }
     if mark == "w" { quad(mut c, 0.0, 0.0, w, h, rgba(0x000000u32, 0.55)) }
     if mark == "r" { quad(mut c, 0.0, 0.0, w, h, rgba(0x000000u32, 0.40)) }
@@ -173,14 +210,21 @@ fn paint_logo(mut c: ui.canvas.Ctx, n: f32) {
     c.tri_solid(ui.canvas.Pt.new(sx + big, sy), ui.canvas.Pt.new(sx, sy - sm), ui.canvas.Pt.new(sx, sy + sm), wh, 0u32)
 }
 
+/// The job's progress: a thick rounded track with the finished part on top.
+fn paint_bar(mut c: ui.canvas.Ctx, frac: f32) {
+    let left = ui.canvas.Pt.new(8.0, 8.0)
+    c.line(left, ui.canvas.Pt.new(TRACK_W - 8.0, 8.0), ui.canvas.StrokeStyle { width: 16.0, ink: rgb(TONE_HI), caps: ui.CAP_ROUND })
+    if frac > 0.0 { c.line(left, ui.canvas.Pt.new(8.0 + (TRACK_W - 16.0) * frac, 8.0), ui.canvas.StrokeStyle { width: 16.0, ink: rgb(ACCENT), caps: ui.CAP_ROUND }) }
+}
+
 fn card_view(mut v: ui.View<Msg>, s: State, i: u64) {
     let mark = s.marks[i].clone()
     let raw = if i < s.thumbs.len() { s.thumbs[i].clone() } else { [] }
     let frac = if mark == "r" { pct(s) } else { 0.0 }
     let tick = s.tick
-    let cardst = v.style(ui.Style { bg: .Some(rgb(0x17171du32)), radius: 12.0, border_w: 1.0, border: .Some(rgb(0x2a2a33u32)), pad: ui.Insets.all(6.0) })
+    let cardst = v.style(ui.Style { bg: .Some(rgb(CARD)), radius: 20.0, pad: ui.Insets.all(8.0) })
     v.col_ix(i, ui.Box { gap: 6.0, style: cardst }) { mut v =>
-        let cv = v.style(ui.Style { radius: 8.0, clip_children: true })
+        let cv = v.style(ui.Style { radius: 14.0, clip_children: true })
         v.canvas_styled("thumb", ui.Size { w: THUMB_W, h: THUMB_H }, cv) { mut c, t => paint_card(mut c, raw, mark.clone(), frac, tick) }
         label(mut v, "name", short(s.names[i].clone(), 24u64), 12.0, 0xe4e4e7u32)
         let (txt, tone) = if mark == "r" { ("${(frac * 100.0).to_u64()} % - upscaling", 0xb7b0ffu32) }
@@ -193,77 +237,90 @@ fn card_view(mut v: ui.View<Msg>, s: State, i: u64) {
 }
 
 pub fn draw(s: State, mut v: ui.View<Msg>) {
-    let page = v.style(ui.Style { bg: .Some(rgb(0x0f0f13u32)), pad: ui.Insets.all(24.0) })
-    let card = v.style(ui.Style { bg: .Some(rgb(0x17171du32)), radius: 14.0, border_w: 1.0, border: .Some(rgb(0x2a2a33u32)), pad: ui.Insets.all(16.0) })
-    let fieldst = v.style(ui.Style { bg: .Some(rgb(0x0f0f13u32)), radius: 8.0, border_w: 1.0, border: .Some(rgb(0x34343fu32)), color: .Some(rgb(0xf4f4f5u32)), pad: ui.Insets.xy(12.0, 8.0), font: ui.Font.sized(14.0, 0) })
+    let page = v.style(ui.Style { bg: .Some(rgb(PAGE)), pad: ui.Insets.all(16.0) })
+    let card = v.style(ui.Style { bg: .Some(rgb(CARD)), radius: 28.0, pad: ui.Insets.all(16.0) })
+    let fieldst = v.style(ui.Style { bg: .Some(rgb(PAGE)), radius: 22.0, border_w: 1.0, border: .Some(rgb(TONE_HI)), color: .Some(rgb(INK)), pad: ui.Insets.xy(18.0, 10.0), font: ui.Font.sized(14.0, 0) })
     let busy = s.phase == .Running
-    v.col("root", ui.Box { h: .Fill, gap: 14.0, style: page }) { mut v =>
-        v.row("head", ui.Box { gap: 14.0, align: .Center }) { mut v =>
-            let lg = v.style(ui.Style { radius: 12.0, clip_children: true })
-            v.canvas_styled("logo", ui.Size { w: 52.0, h: 52.0 }, lg) { mut c, t => paint_logo(mut c, 52.0) }
-            v.col("headtxt", ui.Box { gap: 2.0 }) { mut v =>
-                label(mut v, "title", "AnimeUp", 26.0, 0xf4f4f5u32)
-                label(mut v, "sub", "Upscale anime video with Real-ESRGAN, right on your GPU", 13.0, 0x8b8b99u32)
+    v.col("root", ui.Box { h: .Fill, gap: 10.0, style: page }) { mut v =>
+        let hero = v.style(ui.Style { gradient: .Some(ui.Gradient { from: rgb(0x2d2378u32), to: rgb(0x641f63u32) }), radius: 32.0, pad: ui.Insets.all(14.0) })
+        v.row("head", ui.Box { gap: 16.0, align: .Center, style: hero }) { mut v =>
+            let lg = v.style(ui.Style { radius: 22.0, clip_children: true })
+            v.canvas_styled("logo", ui.Size { w: 68.0, h: 68.0 }, lg) { mut c, t => paint_logo(mut c, 68.0) }
+            v.col("headtxt", ui.Box { gap: 3.0 }) { mut v =>
+                let name = v.style(ui.Style { color: .Some(rgb(0xffffffu32)), font: ui.Font.sized(28.0, ui.FACE_BOLD) })
+                v.text("title", "AnimeUp", name)
+                label(mut v, "sub", "Upscale anime video with Real-ESRGAN, on your GPU", 13.0, 0xdcd5ffu32)
             }
         }
         if busy {
-            let track = v.style(ui.Style { bg: .Some(rgb(0x23232au32)), radius: 5.0 })
-            let fill = v.style(ui.Style { bg: .Some(rgb(ACCENT)), radius: 5.0 })
-            v.col("prog", ui.Box { gap: 8.0 }) { mut v =>
-                label(mut v, "stage", short(s.stage.clone(), 80u64), 13.0, 0xe4e4e7u32)
-                if s.total > 0u64 { label(mut v, "frames", "${s.done} / ${s.total} frames  (${(pct(s) * 100.0).to_u64()} %)", 12.0, 0xb7b0ffu32) }
-                let stop_st = v.style(ui.Style { bg: .Some(rgb(0x3a1d1du32)), hover_bg: .Some(rgb(0x5a2626u32)), radius: 8.0, pad: ui.Insets.xy(14.0, 8.0), color: .Some(rgb(0xffb4b4u32)), font: ui.Font.sized(13.0, 0) })
+            v.col("prog", ui.Box { gap: 10.0, style: card }) { mut v =>
+                label(mut v, "stage", short(s.stage.clone(), 70u64), 14.0, INK)
+                if s.total > 0u64 {
+                    let big = v.style(ui.Style { color: .Some(rgb(PRIMARY)), font: ui.Font.sized(34.0, ui.FACE_BOLD) })
+                    v.text("pct", "${(pct(s) * 100.0).to_u64()} %", big)
+                    label(mut v, "frames", "${s.done} / ${s.total} frames", 12.0, MUTED)
+                }
+                let frac = pct(s)
+                let none = v.style(ui.Style {})
+                v.canvas_styled("track", ui.Size { w: TRACK_W, h: 16.0 }, none) { mut c, t => paint_bar(mut c, frac) }
                 v.row("stops", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-                    v.button_styled("cancel", "Cancel all", stop_st, Msg.Cancel)
-                    if s.names.len() > 1u64 { v.button_styled("skip", "Skip this video", stop_st, Msg.Skip) }
+                    let stop = ui.Style { bg: .Some(rgb(0x5c2433u32)), hover_bg: .Some(rgb(0x742e41u32)), color: .Some(rgb(0xffd9dfu32)), radius: 20.0 }
+                    key_button(mut v, "cancel", "Cancel all", .Fixed(130.0), 40.0, 13.0, stop, Msg.Cancel)
+                    if s.names.len() > 1u64 { pill(mut v, "skip", "Skip this video", 150.0, Msg.Skip) }
                 }
-                v.row("track", ui.Box { w: .Fixed(TRACK_W), h: .Fixed(10.0), style: track }) { mut v =>
-                    v.spacer_styled("fill", .Fixed(TRACK_W * pct(s)), .Fixed(10.0), fill)
-                }
+            }
+        } else if s.names.len() > 0u64 {
+            // Finished (or failed, or cancelled): the videos get the room; one button goes back to the form.
+            v.col("result", ui.Box { gap: 10.0, style: card }) { mut v =>
+                let tone = if s.phase == .Failed { 0xff8a9au32 } else if s.phase == .Done { 0x6ee7a8u32 } else { INK }
+                let big = v.style(ui.Style { color: .Some(rgb(tone)), font: ui.Font.sized(22.0, ui.FACE_BOLD) })
+                v.text("stage", short(s.stage.clone(), 48u64), big)
+                let go = ui.Style { gradient: .Some(violet_pink()), color: .Some(rgb(0xffffffu32)), radius: 26.0 }
+                key_button(mut v, "again", "Upscale another", .Fill, 52.0, 16.0, go, Msg.Again)
             }
         } else {
             v.col("c1", ui.Box { gap: 8.0, style: card }) { mut v =>
-                label(mut v, "l1", "VIDEO OR FOLDER", 11.0, 0x8b8b99u32)
-                v.row("pathrow", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-                    v.field("src", "Paste a video file or folder path", s.src.clone(), ui.FieldSpec { style: fieldst, h: .Fixed(40.0) }) { move next => Msg.Src(next) }
-                    chip(mut v, "pf", "File...", false, Msg.Pick("file"))
-                    chip(mut v, "pd", "Folder...", false, Msg.Pick("folder"))
+                title(mut v, "l1", "Video or folder")
+                v.row("pathrow", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+                    v.field("src", "Paste a path here", s.src.clone(), ui.FieldSpec { style: fieldst, h: .Fixed(44.0) }) { move next => Msg.Src(next) }
+                    pill(mut v, "pf", "File...", 76.0, Msg.Pick("file"))
+                    pill(mut v, "pd", "Folder...", 90.0, Msg.Pick("folder"))
                 }
-                if s.picking { label(mut v, "pk", "Choose in the window that opened (it may be behind this one)...", 12.0, 0xb7b0ffu32) }
+                if s.picking { label(mut v, "pk", "Choose in the window that opened (it may be behind this one)...", 12.0, PRIMARY) }
             }
-            v.col("c2", ui.Box { gap: 10.0, style: card }) { mut v =>
-                v.row("scale", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-                    v.col("ls", ui.Box { w: .Fixed(80.0) }) { mut v => label(mut v, "t", "Scale", 13.0, 0xa1a1aau32) }
-                    chip(mut v, "x2", "x2", s.scale == 2u64, Msg.Scale(2u64))
-                    chip(mut v, "x3", "x3", s.scale == 3u64, Msg.Scale(3u64))
-                    chip(mut v, "x4", "x4", s.scale == 4u64, Msg.Scale(4u64))
+            v.col("c2", ui.Box { gap: 7.0, style: card }) { mut v =>
+                title(mut v, "ts", "Scale")
+                v.row("scale", ui.Box { gap: 3.0 }) { mut v =>
+                    chip(mut v, "x2", "x2", s.scale == 2u64, true, false, Msg.Scale(2u64))
+                    chip(mut v, "x3", "x3", s.scale == 3u64, false, false, Msg.Scale(3u64))
+                    chip(mut v, "x4", "x4", s.scale == 4u64, false, true, Msg.Scale(4u64))
                 }
-                label(mut v, "i1", scale_info(s.scale), 11.0, 0x8b8b99u32)
-                v.row("enc", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-                    v.col("le", ui.Box { w: .Fixed(80.0) }) { mut v => label(mut v, "t", "Encoder", 13.0, 0xa1a1aau32) }
-                    chip(mut v, "e1", "x264", s.enc == "x264", Msg.Enc("x264"))
-                    chip(mut v, "e2", "NVIDIA", s.enc == "nvenc", Msg.Enc("nvenc"))
-                    chip(mut v, "e3", "Intel", s.enc == "qsv", Msg.Enc("qsv"))
-                    chip(mut v, "e4", "AMD", s.enc == "amf", Msg.Enc("amf"))
-                    chip(mut v, "e5", "Apple", s.enc == "videotoolbox", Msg.Enc("videotoolbox"))
+                label(mut v, "i1", scale_info(s.scale), 11.0, MUTED)
+                title(mut v, "te", "Encoder")
+                v.row("enc", ui.Box { gap: 3.0 }) { mut v =>
+                    chip(mut v, "e1", "x264", s.enc == "x264", true, false, Msg.Enc("x264"))
+                    chip(mut v, "e2", "NVIDIA", s.enc == "nvenc", false, false, Msg.Enc("nvenc"))
+                    chip(mut v, "e3", "Intel", s.enc == "qsv", false, false, Msg.Enc("qsv"))
+                    chip(mut v, "e4", "AMD", s.enc == "amf", false, false, Msg.Enc("amf"))
+                    chip(mut v, "e5", "Apple", s.enc == "videotoolbox", false, true, Msg.Enc("videotoolbox"))
                 }
-                label(mut v, "i2", enc_info(s.enc.clone()), 11.0, 0x8b8b99u32)
-                v.row("model", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-                    v.col("lm", ui.Box { w: .Fixed(80.0) }) { mut v => label(mut v, "t", "Model", 13.0, 0xa1a1aau32) }
-                    chip(mut v, "m1", "Anime video v3", s.model == "animevideov3", Msg.Model("animevideov3"))
-                    chip(mut v, "m2", "x4plus anime", s.model == "x4plus-anime", Msg.Model("x4plus-anime"))
+                label(mut v, "i2", enc_info(s.enc.clone()), 11.0, MUTED)
+                title(mut v, "tm", "Model")
+                v.row("model", ui.Box { gap: 3.0 }) { mut v =>
+                    chip(mut v, "m1", "Anime video v3", s.model == "animevideov3", true, false, Msg.Model("animevideov3"))
+                    chip(mut v, "m2", "x4plus anime", s.model == "x4plus-anime", false, true, Msg.Model("x4plus-anime"))
                 }
-                label(mut v, "i3", model_info(s.model.clone()), 11.0, 0x8b8b99u32)
+                label(mut v, "i3", model_info(s.model.clone()), 11.0, MUTED)
             }
-            let go = v.style(ui.Style { bg: .Some(rgb(ACCENT)), hover_bg: .Some(rgb(0x7f72ffu32)), radius: 12.0, color: .Some(rgb(0xffffffu32)), font: ui.Font.sized(16.0, 0), text_align: .Some(ui.TextAlign.Center) })
-            v.button_box("start", "Start", .Fill, .Fixed(46.0), go, Msg.Start)
-            let tone = if s.phase == .Failed { 0xff7a7au32 } else if s.phase == .Done { 0x6ee7a8u32 } else { 0x8b8b99u32 }
+            let go = ui.Style { gradient: .Some(violet_pink()), color: .Some(rgb(0xffffffu32)), radius: 26.0 }
+            key_button(mut v, "start", "Start upscaling", .Fill, 52.0, 16.0, go, Msg.Start)
+            let tone = if s.phase == .Failed { 0xff8a9au32 } else if s.phase == .Done { 0x6ee7a8u32 } else { MUTED }
             label(mut v, "stage", short(s.stage.clone(), 80u64), 13.0, tone)
         }
-        if s.err.len() > 0u64 { label(mut v, "err", s.err.clone(), 12.0, 0xff7a7au32) }
+        if s.err.len() > 0u64 { label(mut v, "err", s.err.clone(), 12.0, 0xff8a9au32) }
         if s.names.len() > 0u64 {
             v.scroll("queue", ui.Box { h: .Fill }) { mut v =>
-                v.grid("grid", ui.Box { gap: 12.0 }, [ui.GridTrack.Fr { n: 1.0 }, ui.GridTrack.Fr { n: 1.0 }, ui.GridTrack.Fr { n: 1.0 }]) { mut v =>
+                v.grid("grid", ui.Box { gap: 10.0 }, [ui.GridTrack.Fr { n: 1.0 }, ui.GridTrack.Fr { n: 1.0 }, ui.GridTrack.Fr { n: 1.0 }]) { mut v =>
                     for i in 0..s.names.len() { card_view(mut v, s, i) }
                 }
             }
@@ -271,9 +328,8 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             v.spacer("push", .Fill, .Fill)
         }
         v.row("foot", ui.Box { gap: 8.0, justify: .SpaceBetween }) { mut v =>
-            let ghost = v.style(ui.Style { bg: .Some(rgb(0x17171du32)), hover_bg: .Some(rgb(0x23232au32)), radius: 8.0, pad: ui.Insets.xy(12.0, 8.0), color: .Some(rgb(0xa1a1aau32)), font: ui.Font.sized(12.0, 0) })
-            if !busy { v.button_styled("upd", "Check version and update now", ghost, Msg.Update) } else { v.spacer("sp", .Hug, .Hug) }
-            v.button_styled("quit", "Close", ghost, Msg.Quit)
+            if !busy { pill(mut v, "upd", "Check version and update", 220.0, Msg.Update) } else { v.spacer("sp", .Hug, .Hug) }
+            pill(mut v, "quit", "Close", 90.0, Msg.Quit)
         }
     }
 }
@@ -307,6 +363,16 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
                 let me_dir = self_dir()
                 let args: Vec<str> = ["queue", s.src.clone(), "${s.scale}", find_ffmpeg(me_dir.clone()), std.path.join(me_dir, "ncnn"), s.work.clone(), s.model.clone(), s.enc.clone()]
                 if spawn_self(args, mut s) { cmds.send(Msg.Tick) } else { s.phase = .Failed }
+            }
+        }
+        .Again => {
+            if s.phase != .Running {
+                s.phase = .Idle
+                s.stage = "Ready."
+                s.err = ""
+                s.names = []
+                s.marks = []
+                s.thumbs = []
             }
         }
         .Cancel => {
