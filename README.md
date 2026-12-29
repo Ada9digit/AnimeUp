@@ -52,4 +52,4 @@ The upscaler is downloaded on the first Start; install FFmpeg yourself (`brew in
 
 To update, press **Check version and update now**, or run the install line again.
 
-Build: `blood build` (Blood 0.0.23). Tests: `blood test`. Windows support in Blood and in its `ui` package is experimental.
+Build: `blood build` (Blood 0.0.26). Tests: `blood test`. Windows support in Blood and in its `ui` package is experimental.
