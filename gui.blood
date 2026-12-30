@@ -315,9 +315,11 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             let go = ui.Style { gradient: .Some(violet_pink()), color: .Some(rgb(0xffffffu32)), radius: 26.0 }
             key_button(mut v, "start", "Start upscaling", .Fill, 52.0, 16.0, go, Msg.Start)
             let tone = if s.phase == .Failed { 0xff8a9au32 } else if s.phase == .Done { 0x6ee7a8u32 } else { MUTED }
-            label(mut v, "stage", short(s.stage.clone(), 80u64), 13.0, tone)
+            // One line only: a finished check puts its message in `err`, and a second line would push the footer out of the window.
+            let said = if s.err.len() > 0u64 { s.err.clone() } else { s.stage.clone() }
+            label(mut v, "stage", short(said, 80u64), 13.0, tone)
         }
-        if s.err.len() > 0u64 { label(mut v, "err", s.err.clone(), 12.0, 0xff8a9au32) }
+        if s.err.len() > 0u64 && (busy || s.names.len() > 0u64) { label(mut v, "err", s.err.clone(), 12.0, 0xff8a9au32) }
         if s.names.len() > 0u64 {
             v.scroll("queue", ui.Box { h: .Fill }) { mut v =>
                 v.grid("grid", ui.Box { gap: 10.0 }, [ui.GridTrack.Fr { n: 1.0 }, ui.GridTrack.Fr { n: 1.0 }, ui.GridTrack.Fr { n: 1.0 }]) { mut v =>
