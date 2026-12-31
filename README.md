@@ -2,7 +2,11 @@
 
 # AnimeUp
 
-Upscales anime video with Real-ESRGAN (ncnn-vulkan) and FFmpeg. Written in [Blood](https://github.com/anomalyco/blood) (the earlier Rust version is in this repository's history, last at commit 181bf18).
+Upscale anime video to 2x, 3x or 4x on your own computer with Real-ESRGAN (ncnn-vulkan) and FFmpeg. Nothing is uploaded. Written in [Blood](https://github.com/anomalyco/blood) (the earlier Rust version is in this repository's history, last at commit 181bf18).
+
+<p align="center"><img src="docs/ui.png" width="480" alt="AnimeUp window: video or folder, scale, encoder, model and Start"></p>
+
+**Contents:** [Result](#result) · [Install](#install) · [How to use](#how-to-use) · [Options](#options) · [Output](#output) · [Command line](#command-line) · [Troubleshooting](#troubleshooting) · [Uninstall](#uninstall) · [For developers](#for-developers)
 
 ## Result
 
@@ -11,21 +15,6 @@ Upscales anime video with Real-ESRGAN (ncnn-vulkan) and FFmpeg. Written in [Bloo
 <p align="center"><img src="docs/compare.gif" width="360" alt="360p versus 1080p AnimeUp 3x comparison"></p>
 
 The same comparison as a video: [docs/compare.mp4](docs/compare.mp4).
-
-## Window
-
-Idle: pick a video or folder, scale, encoder and model, then Start.
-
-<p align="center"><img src="docs/ui-idle.png" width="720" alt="AnimeUp window, ready to start"></p>
-
-While it works the options fold away: the stage, a live frame counter (frames done of total), **Cancel all** / **Skip this video**, and one card per video with its preview and progress.
-
-<p align="center"><img src="docs/ui-running.png" width="720" alt="AnimeUp window while upscaling, with frame counter and Cancel all"></p>
-
-- `animeup` with no arguments opens the window: paste a video or folder path (folders are searched, our own `_AI_` outputs are skipped), pick scale, encoder and model, press Start. Files are processed one after another in a separate process, so the window stays responsive. **Check version and update** replaces the program with the published build after checking its SHA-256.
-- `animeup queue INPUT SCALE FFMPEG NCNN_DIR WORK [MODEL ENC JOBS GPU TILE]` and `animeup update WORK` are what the window starts.
-- `animeup run SRC DST SCALE FFMPEG NCNN_DIR WORK [MODEL ENC JOBS GPU TILE]` runs one job from the command line; progress is written to `WORK/progress.txt`.
-- `animeup name FILE [OUTDIR] [SCALE]` and `animeup probe FILE [FFMPEG]` print the output name and the video info.
 
 ## Install
 
@@ -51,4 +40,71 @@ The upscaler is downloaded on the first Start; install FFmpeg yourself (`brew in
 
 To update, press **Check version and update**, or run the install line again.
 
-Build: `blood build` (Blood 0.0.26). Tests: `blood test`. Windows support in Blood and in its `ui` package is experimental.
+## How to use
+
+1. Press **File...** or **Folder...**, or paste a path. Folders are searched up to six levels deep; files AnimeUp made earlier (`_AI_`) are skipped.
+2. Pick scale, encoder and model. The line under each row explains the choice.
+3. Press **Start upscaling**. On the first run the tools are downloaded first.
+4. While it works you see the stage, a percentage with frames done, and one card per video. **Cancel all** stops everything; **Skip this video** (with more than one file) moves on to the next.
+5. When it is finished, **Upscale another** returns to the form.
+
+Videos are processed one at a time, in a separate process, so the window stays responsive. **Check version and update** (bottom left) replaces the program with the published build after checking its SHA-256. **Close** is at the bottom right.
+
+## Options
+
+| Option | Choices | Notes |
+|---|---|---|
+| Scale | x2, x3, x4 | x2 is the fastest and the usual choice (1080p to 4K). x4 suits small sources such as 480p and makes the biggest files |
+| Encoder | x264 | CPU, works everywhere, best quality for the size |
+| | NVIDIA, Intel, AMD, Apple | Faster hardware encoders; need that GPU and an FFmpeg build that has the encoder |
+| Model | Anime video v3 | Fast, made for anime video, 2x to 4x |
+| | x4plus anime | Heavier, more fine detail, built for x4 |
+
+## Output
+
+- The result is written next to the source as `name_AI_2x.mp4` (or 3x, 4x). An existing file is never overwritten; a number is added instead.
+- Video is H.264 (yuv420p) at the source frame rate. Audio is copied, or converted to AAC if it cannot go into MP4.
+- **Subtitles are not carried over.** Keep the original file for them.
+- Inputs: mp4, mkv, avi, mov, webm, m4v, wmv, flv, ts, mpg, mpeg.
+- Frames are handled in chunks so temporary files stay small, but keep a few GB free in your temp folder.
+
+## Command line
+
+| Command | What it does |
+|---|---|
+| `animeup` | Open the window |
+| `animeup run SRC DST SCALE FFMPEG NCNN_DIR WORK [MODEL ENC JOBS GPU TILE]` | One job; progress goes to `WORK/progress.txt` |
+| `animeup queue INPUT SCALE FFMPEG NCNN_DIR WORK [MODEL ENC JOBS GPU TILE]` | A file or a whole folder; this is what the window starts |
+| `animeup name FILE [OUTDIR] [SCALE]` | Print the output name |
+| `animeup probe FILE [FFMPEG]` | Print size, frame rate, duration and chunk size |
+| `animeup update WORK` | Check for a new build and install it |
+
+`MODEL` is `animevideov3` or `x4plus-anime`; `ENC` is `x264`, `nvenc`, `qsv`, `amf` or `videotoolbox`; `JOBS` is `load:proc:save` (default `2:2:2`); `GPU` is `auto` or a number; `TILE` 0 means automatic, and a smaller number (for example 200) helps on GPUs with little memory.
+
+## Troubleshooting
+
+| Problem | What to try |
+|---|---|
+| "Could not download the upscaler" or FFmpeg | Check the connection and press Start again |
+| "realesrgan-ncnn-vulkan failed" | Update the GPU driver (Vulkan is needed). On a small GPU, run from the command line with a `TILE` value |
+| "ffmpeg could not write the output file" with NVIDIA, Intel or AMD | Choose **x264** |
+| "No video stream found" | The file is damaged or not a video |
+| Very slow | Use x2, the Anime video v3 model and a hardware encoder; a laptop on battery is slower |
+
+## Uninstall
+
+Delete the `AnimeUp` folder in your user folder. Your videos are not touched.
+
+## For developers
+
+| File | What is in it |
+|---|---|
+| `core.blood`, `core_tests.blood` | Pure logic (names, probe, encoder arguments) and its tests |
+| `worker.blood` | The job: decode, upscale, encode, join; tool downloads |
+| `gui.blood` | The window |
+| `updater.blood` | In-app update |
+| `main.blood` | Command line |
+
+Build with `blood build` (Blood 0.0.26), test with `blood test`. CI builds Windows, Linux and macOS programs into `dist/`. Windows support in Blood and in its `ui` package is experimental.
+
+License: MIT, see [LICENSE](LICENSE).
