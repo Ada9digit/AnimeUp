@@ -6,7 +6,7 @@ namespace animeup
 
 @derive(Copy, Eq) pub enum Phase { Idle, Running, Done, Failed }
 
-pub enum Msg { Src(str), Scale(u64), Enc(str), Model(str), Pick(str), Update, Start, Cancel, Skip, Again, Tick, Quit }
+pub enum Msg { Src(str), Scale(u64), Enc(str), Model(str), Pick(str), Update, Start, Cancel, Skip, Again, Migrate, Tick, Quit }
 
 pub struct State {
     src: str = ""
@@ -22,6 +22,8 @@ pub struct State {
     tick: u64 = 0
     picking: bool = false
     pick_out: str = ""
+    movable: bool = false
+    moving: bool = false
     names: Vec<str> = []
     marks: Vec<str> = []
     thumbs: Vec<Vec<u8>> = []
@@ -331,6 +333,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
         }
         v.row("foot", ui.Box { gap: 8.0, justify: .SpaceBetween }) { mut v =>
             if !busy { pill(mut v, "upd", "Check version and update", 220.0, Msg.Update) } else { v.spacer("sp", .Hug, .Hug) }
+            if !busy && s.movable { pill(mut v, "move", if s.moving { "Moving..." } else { "Move to Program Files" }, 220.0, Msg.Migrate) }
             pill(mut v, "quit", "Close", 90.0, Msg.Quit)
         }
     }
@@ -377,6 +380,18 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
                 s.thumbs = []
             }
         }
+        .Migrate => {
+            if !s.moving && s.phase != .Running {
+                let out = std.path.join(tmp_dir(), "animeup_move_${std.sys.Process.pid()}.txt")
+                try { std.sys.Fs.remove(out.clone())? } catch { _ => () }
+                let args: Vec<str> = ["migrate", out]
+                if spawn_self(args, mut s) {
+                    s.moving = true
+                    s.err = "Allow the permission prompt. AnimeUp reopens from Program Files."
+                    cmds.send(Msg.Tick)
+                }
+            }
+        }
         .Cancel => {
             if s.phase == .Running {
                 try { std.sys.write_text(std.path.join(s.work.clone(), "cancel"), "1")? } catch { _ => () }
@@ -403,14 +418,22 @@ pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
                 read_progress(mut s)
                 read_items(mut s)
             }
-            if s.picking || s.phase == .Running { cmds.after(std.time.millis(100), Msg.Tick) }
+            if s.moving {
+                let out = std.path.join(tmp_dir(), "animeup_move_${std.sys.Process.pid()}.txt")
+                let answer = try { std.sys.Fs.read_text(out)? } catch { _ => "" }
+                if answer == "done" { cmds.push(ui.Effect.Quit) } else if answer.len() > 0u64 {
+                    s.err = answer
+                    s.moving = false
+                }
+            }
+            if s.moving || s.picking || s.phase == .Running { cmds.after(std.time.millis(100), Msg.Tick) }
         }
         .Quit => cmds.push(ui.Effect.Quit)
     }
     move cmds
 }
 
-pub fn initial() -> State { State {} }
+pub fn initial() -> State needs { std.sys.Env, std.sys.Process } { State { movable: can_migrate() } }
 
 fn begin(mut s: State, stage: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
     s.phase = .Running

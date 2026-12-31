@@ -28,6 +28,12 @@ mkdir "%USERPROFILE%\AnimeUp" & cd /d "%USERPROFILE%\AnimeUp" & curl.exe -f -L -
 
 On the first Start, AnimeUp downloads the Real-ESRGAN ncnn upscaler and FFmpeg into that same folder (about 150 MB, once). Next time just double-click `animeup.exe` in `%USERPROFILE%\AnimeUp`. Needs Windows 10/11 and a GPU with Vulkan.
 
+### Move to Program Files (Windows)
+
+Press **Move to Program Files** at the bottom of the window and accept the administrator prompt. If you don't see the button, press **Check version and update** first; if it still isn't there, AnimeUp is already in Program Files.
+
+The button copies `animeup.exe`, the upscaler and FFmpeg to `C:\Program Files\AnimeUp`, makes Start menu and desktop shortcuts, removes those files from the old folder, and reopens AnimeUp. Your videos and other files stay where they are; the old folder is removed only if nothing is left in it. Later updates and tool downloads ask for administrator permission.
+
 ### Linux / macOS
 
 ```sh
@@ -93,7 +99,7 @@ Videos are processed one at a time, in a separate process, so the window stays r
 
 ## Uninstall
 
-Delete the `AnimeUp` folder in your user folder. Your videos are not touched.
+Delete the `AnimeUp` folder in your user folder. If you moved it to Program Files, delete `C:\Program Files\AnimeUp` (needs administrator) and the two AnimeUp shortcuts. Your videos are not touched.
 
 ## For developers
 
@@ -102,6 +108,7 @@ Delete the `AnimeUp` folder in your user folder. Your videos are not touched.
 | `core.blood`, `core_tests.blood` | Pure logic (names, probe, encoder arguments) and its tests |
 | `worker.blood` | The job: decode, upscale, encode, join; tool downloads |
 | `gui.blood` | The window |
+| `install.blood` | Move to Program Files |
 | `updater.blood` | In-app update |
 | `main.blood` | Command line |
 

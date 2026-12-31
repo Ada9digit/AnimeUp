@@ -1,0 +1,93 @@
+/// Moving the program into `C:\Program Files\AnimeUp` (64-bit), and doing the things that
+/// need administrator rights once it lives there. Windows asks the person each time.
+namespace animeup
+
+const APP_DIR: str = "AnimeUp"
+
+fn program_dir() -> str needs { std.sys.Env } {
+    let a = std.sys.Env.var("ProgramW6432")
+    if a is .Some(x) { return std.path.join(x, APP_DIR) }
+    "C:\\Program Files\\${APP_DIR}"
+}
+
+fn slashes(p: str) -> str { p.replace("/", "\\").lower() }
+
+/// True when the button to move makes sense.
+pub fn can_migrate() -> bool needs { std.sys.Env, std.sys.Process } {
+    is_windows_os() && slashes(self_dir()) != slashes(program_dir())
+}
+
+fn quoted(s: str) -> str { "'${s.replace("'", "''")}'" }
+
+fn run_script(script: str) -> u8 needs { std.sys.Process } {
+    let c = std.sys.command("powershell")
+    for a in ["-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-Command", script.clone()] { std.sys.arg(mut c, a) }
+    let o = try { std.sys.Process.run_status(c)? } catch { _ => return 1u8 }
+    if o.status is .Code { code } { return code }
+    1u8
+}
+
+/// Runs this program again as administrator with `args` and waits. False when refused or failed.
+pub fn elevated(args: Vec<str>) -> bool needs { std.sys.Process } {
+    let list = std.bytes.Bytes.new()
+    for i in 0..args.len() {
+        if i > 0u64 { list.push_str(",") }
+        list.push_str(quoted("\"${args[i]}\""))
+    }
+    let me = quoted(self_path_or())
+    let script = "try { $$p = Start-Process -FilePath ${me} -ArgumentList ${list.to_str() ?? ""} -Verb RunAs -Wait -PassThru -WindowStyle Hidden; exit $$p.ExitCode } catch { exit 1 }"
+    run_script(script) == 0u8
+}
+
+/// True when this program may write into its own folder (false in Program Files without rights).
+pub fn folder_writable() -> bool needs { std.sys.Fs, std.sys.Process } {
+    let probe = std.path.join(self_dir(), ".write_test_${std.sys.Process.pid()}")
+    try { std.sys.write_text(probe.clone(), "x")? } catch { _ => return false }
+    try { std.sys.Fs.remove(probe)? } catch { _ => () }
+    true
+}
+
+const FILES: str = "$$names = @(Get-ChildItem -LiteralPath $$src | Where-Object { $$_.Name -in 'animeup.exe','ncnn','ffmpeg.exe','ffprobe.exe','ffplay.exe' }); "
+
+/// `animeup install SOURCE` (run as administrator): copies program and downloads, makes the shortcuts.
+pub fn install_from(src: str) -> u8 needs { std.sys.Env, std.sys.Process } {
+    let head = "$$ErrorActionPreference = 'Stop'; $$src = ${quoted(src.clone())}; $$dst = ${quoted(program_dir())}; "
+    let copy = "New-Item -ItemType Directory -Force -Path $$dst | Out-Null; foreach ($$f in $$names) { Copy-Item -LiteralPath $$f.FullName -Destination $$dst -Recurse -Force }; "
+    let links = "$$w = New-Object -ComObject WScript.Shell; foreach ($$where in 'CommonPrograms','CommonDesktopDirectory') { $$l = $$w.CreateShortcut((Join-Path ([Environment]::GetFolderPath($$where)) 'AnimeUp.lnk')); $$l.TargetPath = (Join-Path $$dst 'animeup.exe'); $$l.WorkingDirectory = $$dst; $$l.Save() }"
+    run_script("${head}${FILES}${copy}${links}")
+}
+
+/// `animeup migrate STATUSFILE`: the window's "Move to Program Files".
+pub fn migrate(status: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let src = self_dir()
+    if !elevated(["install", src.clone()]) {
+        let _ = write_status(status, "Not moved: permission was refused or the copy failed.")
+        return 1u8
+    }
+    let _ = write_status(status, "done")
+    // Without rights again, in a PowerShell of its own (this program is one of the files to remove):
+    // once the window has closed, remove the old copies and start the new one.
+    let dst = program_dir()
+    let head = "Start-Sleep -Seconds 3; $$src = ${quoted(src)}; $$dst = ${quoted(dst.clone())}; "
+    let clean = "foreach ($$f in $$names) { if (Test-Path -LiteralPath (Join-Path $$dst $$f.Name)) { for ($$i = 0; $$i -lt 20 -and (Test-Path -LiteralPath $$f.FullName); $$i++) { Remove-Item -LiteralPath $$f.FullName -Recurse -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 500 } } }; "
+    let rest = "foreach ($$n in 'animeup.exe.old','animeup.exe.new') { Remove-Item -LiteralPath (Join-Path $$src $$n) -Recurse -Force -ErrorAction SilentlyContinue }; if (-not (Get-ChildItem -LiteralPath $$src -Force)) { Remove-Item -LiteralPath $$src -Force -ErrorAction SilentlyContinue }; "
+    let start = "Start-Process -FilePath (Join-Path $$dst 'animeup.exe') -WorkingDirectory $$dst"
+    // The script travels encoded, which keeps quotes and spaces in folder names intact.
+    let inner = "${head}${FILES}${clean}${rest}${start}"
+    let _ = run_script("$$b = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes(${quoted(inner)})); Start-Process -FilePath powershell -WindowStyle Hidden -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-EncodedCommand',$$b")
+    0u8
+}
+
+fn is_windows_os() -> bool needs { std.sys.Env } {
+    let v = std.sys.Env.var("OS")
+    v is .Some(x) && x == "Windows_NT"
+}
+
+fn self_path_or() -> str needs { std.sys.Process } {
+    try { std.sys.Process.self_path()? } catch { _ => "animeup.exe" }
+}
+
+fn write_status(path: str, text: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.write_text(path, text)? } catch { _ => return false }
+    true
+}

@@ -332,7 +332,8 @@ fn download_unpack(url: str, work: str, tag: str) -> Option<str> needs { std.sys
 fn copy_tree(from: str, to: str) needs { std.sys.Env, std.sys.Process } {
     if is_windows() {
         let c = std.sys.command("xcopy")
-        for a in [from.clone(), to.clone(), "/E", "/I", "/Y", "/Q"] { std.sys.arg(mut c, a) }
+        // xcopy reads "/" as the start of an option, so both paths must use backslashes.
+        for a in [from.replace("/", "\\"), to.replace("/", "\\"), "/E", "/I", "/Y", "/Q"] { std.sys.arg(mut c, a) }
         let _ = sh(c)
     } else {
         let c = std.sys.command("cp")
@@ -344,6 +345,11 @@ fn copy_tree(from: str, to: str) needs { std.sys.Env, std.sys.Process } {
 /// First start: fetch the upscaler (and, on Windows, FFmpeg) next to the program when they are missing.
 /// Returns an error text, or "" when everything is in place.
 pub fn ensure_tools(base: Job) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    if is_windows() && tools_missing(base.clone()) && !folder_writable() {
+        report(base.work.clone(), "Downloading the tools (about 150 MB, once). Windows asks for permission...", 0u64, 0u64, "")
+        if !elevated(["tools", base.ncnn.clone(), base.ffmpeg.clone(), base.work.clone()]) { return "The tools are not installed: permission was refused or the download failed." }
+        return ""
+    }
     let exe = if is_windows() { "realesrgan-ncnn-vulkan.exe" } else { "realesrgan-ncnn-vulkan" }
     let have = try { std.sys.Fs.exists(std.path.join(base.ncnn.clone(), exe))? } catch { _ => false }
     if !have {
@@ -379,7 +385,27 @@ pub fn ensure_tools(base: Job) -> str needs { std.sys.Env, std.sys.Fs, std.sys.P
             remove_tree(std.path.join(base.work.clone(), "dl_ffmpeg"))
         }
     }
+    if is_windows() && tools_missing(base) { return "The tools were downloaded but could not be copied next to the program." }
     ""
+}
+
+fn tools_missing(base: Job) -> bool needs { std.sys.Fs } {
+    let up = std.path.join(base.ncnn.clone(), "realesrgan-ncnn-vulkan.exe")
+    let have_up = try { std.sys.Fs.exists(up)? } catch { _ => false }
+    let have_ff = !base.ffmpeg.ends_with("ffmpeg.exe") || (try { std.sys.Fs.exists(base.ffmpeg.clone())? } catch { _ => false })
+    !have_up || !have_ff
+}
+
+/// `animeup tools NCNN_DIR FFMPEG WORK` (run as administrator): downloads what is missing next to the program.
+pub fn tools(ncnn: str, ffmpeg: str, work: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    try { std.sys.Fs.make_dir_all(work.clone())? } catch { _ => return 1u8 }
+    let j = Job { src: "", dst: "", scale: 2u64, model: "", enc: "", jobs: "", gpu: "", tile: 0u64, ffmpeg: ffmpeg.clone(), ncnn: ncnn.clone(), work: work.clone() }
+    let missing = ensure_tools(j)
+    if missing.len() > 0u64 {
+        report(work, "Failed", 0u64, 0u64, missing)
+        return 1u8
+    }
+    0u8
 }
 
 /// One line per file in WORK/items.txt: `<state>|<path>` with state w (waiting), r (running), d (done), f (failed).

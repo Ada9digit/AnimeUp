@@ -50,6 +50,12 @@ pub fn update_now(work: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Proc
         return 0u8 }
     if st == 0u8 { say(work, "Done", "You already have the latest version (${BUILD_ID[0u64..7u64]}).")
         return 0u8 }
+    if windows() && !folder_writable() {
+        // In Program Files: the same command again as administrator does the work and reports in WORK.
+        say(work, "Downloading the new version. Windows asks for permission...", "")
+        if !elevated(["update", work.clone()]) { return quit(work, "Not updated: permission was refused or the download failed.") }
+        return 0u8
+    }
     say(work, "Downloading the new version...", "")
     let me = try { std.sys.Process.self_path()? } catch { _ => return quit(work, "Cannot find this program.") }
     let new_path = "${me}.new"
